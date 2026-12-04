@@ -18,6 +18,7 @@ const LIVEKIT_HTTP_URL = process.env.LIVEKIT_HTTP_URL || "";
 const LIVEKIT_API_KEY = process.env.LIVEKIT_API_KEY || "";
 const LIVEKIT_API_SECRET = process.env.LIVEKIT_API_SECRET || "";
 const MEETINGS_ENGINE = process.env.MEETINGS_ENGINE === "mesh" ? "mesh" : "livekit";
+console.log(`🎥 [LIVEKIT] Moteur réunions: ${MEETINGS_ENGINE} | Serveur LiveKit: ${LIVEKIT_URL || "NON CONFIGURÉ"}`);
 
 // Imports Firebase Admin v10+ / v11+
 const { initializeApp, cert } = require("firebase-admin/app");
@@ -3407,6 +3408,8 @@ app.post("/api/livekit-token", requireAuth, async (req, res) => {
       roomName,
       canPublish: true,
     });
+
+    console.log(`🔑 [LIVEKIT] Token généré pour ${userId} -> room ${roomName} (${LIVEKIT_URL})`);
 
     return res.json({
       token,
