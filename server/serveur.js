@@ -17,7 +17,7 @@ const LIVEKIT_URL = process.env.LIVEKIT_URL || "";
 const LIVEKIT_HTTP_URL = process.env.LIVEKIT_HTTP_URL || "";
 const LIVEKIT_API_KEY = process.env.LIVEKIT_API_KEY || "";
 const LIVEKIT_API_SECRET = process.env.LIVEKIT_API_SECRET || "";
-const MEETINGS_ENGINE = process.env.MEETINGS_ENGINE === "livekit" ? "livekit" : "mesh";
+const MEETINGS_ENGINE = process.env.MEETINGS_ENGINE === "mesh" ? "mesh" : "livekit";
 
 // Imports Firebase Admin v10+ / v11+
 const { initializeApp, cert } = require("firebase-admin/app");
@@ -1646,7 +1646,7 @@ class MeetingManager {
           title,
           code: meetingData.code,
           createdBy: excludeUserId,
-          engine: meetingData.engine || MEETINGS_ENGINE,
+          engine: MEETINGS_ENGINE === "livekit" ? "livekit" : (meetingData.engine || MEETINGS_ENGINE),
         }));
         notifiedUsers[waitingUserId] = true;
       } else {
@@ -2398,7 +2398,7 @@ class MeetingManager {
             isVideo: meeting.isVideo,
             title: meeting.title,
              code: meeting.code,
-            engine: meeting.engine || MEETINGS_ENGINE,
+            engine: MEETINGS_ENGINE === "livekit" ? "livekit" : (meeting.engine || MEETINGS_ENGINE),
           }));
 
           // Marquer comme notifié
@@ -4532,7 +4532,7 @@ wss.on("connection", (ws) => {
             endsAt: meeting.endsAt,
             durationMin: meeting.durationMin,
             isVideo: meeting.isVideo,
-            engine: meeting.engine || MEETINGS_ENGINE,
+            engine: MEETINGS_ENGINE === "livekit" ? "livekit" : (meeting.engine || MEETINGS_ENGINE),
             // Musique ignorée (trop volumineuse/invalide) : la réunion existe
             // quand même, l'hôte est simplement informé.
             ...(waitingMusicSkipped ? { musicSkipped: true, musicSkippedReason: waitingMusicSkipped } : {}),
@@ -4639,7 +4639,7 @@ wss.on("connection", (ws) => {
                 title: result.title,
                 code: result.code,
                 createdBy: result.createdBy,
-                engine: result.engine || MEETINGS_ENGINE,
+                engine: MEETINGS_ENGINE === "livekit" ? "livekit" : (result.engine || MEETINGS_ENGINE),
               }),
             );
             console.log(`[MEETING] meeting-joined envoyé à ${ws.userId} (salle ${result.roomId})`);
@@ -4803,7 +4803,7 @@ wss.on("connection", (ws) => {
               title: result.title,
               code: result.code,
               createdBy: result.createdBy || ws.userId,
-              engine: result.engine || MEETINGS_ENGINE,
+              engine: MEETINGS_ENGINE === "livekit" ? "livekit" : (result.engine || MEETINGS_ENGINE),
             }));
             console.log(`[MEETING] meeting-force-start OK: ${result.roomId} pour ${ws.userId}`);
 
@@ -4955,7 +4955,7 @@ wss.on("connection", (ws) => {
                 title: result.title,
                 code: result.code,
                 createdBy: result.createdBy,
-                engine: result.engine || MEETINGS_ENGINE,
+                engine: MEETINGS_ENGINE === "livekit" ? "livekit" : (result.engine || MEETINGS_ENGINE),
               }));
             }
 
@@ -4970,7 +4970,7 @@ wss.on("connection", (ws) => {
                 title: result.title,
                 code: result.code,
                 createdBy: result.createdBy,
-                engine: result.engine || MEETINGS_ENGINE,
+                engine: MEETINGS_ENGINE === "livekit" ? "livekit" : (result.engine || MEETINGS_ENGINE),
               }));
             }
             // Confirmer à l'hôte
