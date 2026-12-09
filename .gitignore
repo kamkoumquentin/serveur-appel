@@ -3,6 +3,8 @@ node_modules/
 app_appel/node_modules/
 
 # Fichiers de configuration sensibles
+.env
+server/.env
 serviceAccountKey.json
 servicesAccountKey.json
 google-services.json

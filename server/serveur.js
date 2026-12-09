@@ -3,7 +3,7 @@ const http = require("http");
 const crypto = require("crypto");
 const path = require("path");
 const { WebSocketServer, WebSocket } = require("ws");
-const { AccessToken } = require("livekit-server-sdk");
+const { AccessToken, WebhookReceiver } = require("livekit-server-sdk");
 
 // Charger server/.env en local (Node 20.12+ / 22+), sans échouer en prod (Render)
 if (typeof process.loadEnvFile === "function") {
@@ -81,6 +81,58 @@ initializeApp({
 const db = getFirestore();
 
 const app = express();
+
+// Webhook LiveKit (doit être monté AVANT express.json() pour garder le corps brut pour la signature HMAC)
+const livekitWebhookReceiver =
+  LIVEKIT_API_KEY && LIVEKIT_API_SECRET
+    ? new WebhookReceiver(LIVEKIT_API_KEY, LIVEKIT_API_SECRET)
+    : null;
+
+app.post(
+  "/api/livekit-webhook",
+  express.raw({ type: () => true, limit: "1mb" }),
+  async (req, res) => {
+    try {
+      if (!livekitWebhookReceiver) {
+        return res.status(503).json({ error: "Webhook LiveKit non configuré" });
+      }
+      const authHeader = req.get("Authorization") || "";
+      const rawBody = Buffer.isBuffer(req.body)
+        ? req.body.toString("utf8")
+        : String(req.body || "");
+
+      const event = await livekitWebhookReceiver.receive(rawBody, authHeader);
+      const roomName = event?.room?.name;
+
+      if (event?.event === "room_finished" && roomName) {
+        console.log(`📡 [LIVEKIT][Webhook] room_finished: ${roomName}`);
+        if (roomName.startsWith("call_")) {
+          activeOneToOneCalls.delete(roomName);
+          pendingCalls.delete(roomName);
+        } else {
+          const docRef = db.collection("meetings").doc(roomName);
+          const doc = await docRef.get();
+          if (doc.exists) {
+            const meeting = doc.data();
+            if (meeting.status !== "ended" && meeting.status !== "cancelled") {
+              await docRef.update({ status: "ended", endedAt: Date.now() });
+              meetingWaitingMusic.delete(roomName);
+              waitingMusicTokenCache.delete(roomName);
+              if (typeof meetingManager !== "undefined") {
+                await meetingManager._sendMeetingEnded(roomName, "Réunion terminée");
+              }
+            }
+          }
+        }
+      }
+
+      return res.sendStatus(200);
+    } catch (error) {
+      console.warn("⚠️ [LIVEKIT][Webhook] Requête invalide ou signature incorrecte:", error.message);
+      return res.status(401).json({ error: "Signature webhook invalide" });
+    }
+  },
+);
 
 // Nettoie les schémas PATCH/POST REST (qui étaient cassés : req.body undefined → 500)
 app.use(express.json({ limit: "2mb" }));
@@ -3641,6 +3693,10 @@ wss.on("connection", (ws) => {
 
       // 2. Fournir les iceServers TURN (credentials sécurisés)
       if (type === "get-ice-servers") {
+        if (!ws.userId) {
+          ws.send(JSON.stringify({ type: "error", reason: "Authentification requise (register-user)" }));
+          return;
+        }
         ws.send(
           JSON.stringify({
             type: "ice-servers",
@@ -3653,6 +3709,10 @@ wss.on("connection", (ws) => {
       // 1. Mise à jour dans 'call-user' pour inclure le statut RINGING et le notId
       // Dans wss.on("message"):
       if (type === "call-user") {
+        if (!ws.userId) {
+          ws.send(JSON.stringify({ type: "error", reason: "Authentification requise (register-user)" }));
+          return;
+        }
         const targetUser = users.get(targetId);
         const targetWs = targetUser?.ws;
         const callTypeLabel = isVideo ? "vidéo" : "audio";
