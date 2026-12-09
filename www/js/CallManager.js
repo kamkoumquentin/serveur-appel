@@ -4,8 +4,9 @@
 
 class CallManager {
   // static SIGNALING_SERVER_URL = 'wss://api.furthermarket.com:8088';
-  static SIGNALING_SERVER_URL = "ws://192.168.1.222:3000"; //"wss://app-appel.onrender.com";
-  static HTTP_SERVER_URL = "http://192.168.1.222:3000"; //"https://app-appel.onrender.com";
+  static SIGNALING_SERVER_URL = "wss://serveur-appel.onrender.com";
+  static HTTP_SERVER_URL = "https://serveur-appel.onrender.com";
+  static CALLS_ENGINE = "livekit"; // "livekit" | "mesh" pour les appels 1-à-1
   static RECONNECT_DELAY = 5000;
 
   static RTC_CONFIG = {
@@ -1900,7 +1901,11 @@ button, [role="button"] { cursor: pointer; }
     this.pendingNativeCall = null;
     this.callToastTimer = null;
     this.currentAudioRoute = "earpiece";
-    this.activeMediaEngine = "none"; // "none" | "mesh" | "livekit"
+    this.activeMediaEngine = "none"; // "none" | "mesh" | "livekit" | "livekit-1to1"
+    this.livekit1to1 = null;
+    this.incomingCallEngine = "mesh";
+    this.incomingCallRoomName = null;
+    this._oneToOneLiveKitPending = false;
     this.isScreenSharing = false;
     this.screenStream = null;
     this._cameraTrackBackup = null;
@@ -3096,6 +3101,11 @@ button, [role="button"] { cursor: pointer; }
         this.handleCallAnswered(data);
         break;
 
+      case "livekit-call-ready":
+        this.currentCallId = data.callId;
+        this.incomingCallRoomName = data.roomName || data.callId;
+        break;
+
       case "ice-candidate":
         this.handleNewICECandidate(data);
         break;
@@ -3389,6 +3399,28 @@ button, [role="button"] { cursor: pointer; }
     this.targetUserId = targetId;
     this.isVideoCall = video;
 
+    // Mode LiveKit pour les appels 1-à-1 (garde FCM + sonnerie intactes)
+    if (CallManager.CALLS_ENGINE === "livekit" && typeof window.LiveKitManager === "function") {
+      this._oneToOneLiveKitPending = true;
+      this.activeMediaEngine = "livekit-1to1";
+      this.sendSignal({
+        type: "call-user",
+        targetId: this.targetUserId,
+        offer: null,
+        isVideo: this.isVideoCall,
+        engine: "livekit",
+      });
+      this.updateStatus("Appel en cours...");
+      this.toggleCallButtons(true);
+      this.toggleCallControlButtons(false);
+      this.showInterface(this.isVideoCall ? this.interfaceVideo : this.interfaceSender);
+      if (this.isVideoCall) {
+        this.setCallingState(true);
+        this.showControls();
+      }
+      return;
+    }
+
     this.updateStatus("Initialisation média...");
 
     try {
@@ -3432,6 +3464,13 @@ button, [role="button"] { cursor: pointer; }
   };
 
   handleCallAnswered = async (data) => {
+    if (data.engine === "livekit" || this._oneToOneLiveKitPending) {
+      this._oneToOneLiveKitPending = false;
+      const roomName = data.roomName || this.incomingCallRoomName || this.currentCallId;
+      await this._joinOneToOneViaLiveKit(roomName, this.isVideoCall);
+      return;
+    }
+
     console.log("📞 Appel accepté par le destinataire - signalingState:", this.peerConnection?.signalingState);
     if (!this.peerConnection) return;
     if (!data.answer) {
@@ -3763,7 +3802,7 @@ button, [role="button"] { cursor: pointer; }
     console.log("📞 Appel entrant reçu de :", data.from);
 
     // GROUPE / LIVEKIT : déjà dans un appel de groupe ou réunion LiveKit -> on refuse l'appel 1-à-1 en busy
-    if (this.activeMediaEngine === "livekit" || this.groupRoomId || this.groupCreating || this.groupPendingInvite) {
+    if (this.activeMediaEngine === "livekit" || this.activeMediaEngine === "livekit-1to1" || this.groupRoomId || this.groupCreating || this.groupPendingInvite) {
       this.sendSignal({ type: "call-refused", targetId: data.from, reason: "busy" });
       return;
     }
@@ -3772,6 +3811,8 @@ button, [role="button"] { cursor: pointer; }
     this.targetUserId = data.from;
     this.pendingOffer = data.offer;
     this.currentCallId = data.callId;
+    this.incomingCallEngine = data.engine || "mesh";
+    this.incomingCallRoomName = data.roomName || data.callId;
     this.isVideoCall = data.isVideo === "true" || data.isVideo === true;
     if (data.notId) this.currentNotId = data.notId;
 
@@ -3798,15 +3839,131 @@ button, [role="button"] { cursor: pointer; }
   };
 
   handleCallOfferDetails = async (data) => {
-    console.log("📦 Offre SDP reçue du serveur pour :", data.callId);
+    console.log("📦 Offre reçue du serveur pour :", data.callId, "engine:", data.engine);
 
     this.targetUserId = data.from;
     this.pendingOffer = data.offer;
+    this.incomingCallEngine = data.engine || "mesh";
+    this.incomingCallRoomName = data.roomName || data.callId;
     this.isVideoCall = data.isVideo === "true" || data.isVideo === true;
 
-    if (this.autoAcceptOnOffer && this.pendingOffer) {
+    if (this.autoAcceptOnOffer && (this.pendingOffer || this.incomingCallEngine === "livekit")) {
       this.autoAcceptOnOffer = false;
       await this.acceptCall();
+    }
+  };
+
+  /**
+   * Connecte un appel 1-à-1 à une room LiveKit en réutilisant interface-1 / interface-3.
+   */
+  _joinOneToOneViaLiveKit = async (roomName, isVideo) => {
+    if (!roomName) throw new Error("roomName manquant pour l'appel LiveKit 1-à-1");
+
+    // Libérer un éventuel aperçu caméra local avant LiveKit
+    if (typeof this.stopLocalPreview === "function") {
+      this.stopLocalPreview();
+    }
+    if (this.localStream) {
+      try {
+        this.localStream.getTracks().forEach((t) => t.stop());
+      } catch (_) {}
+      this.localStream = null;
+    }
+
+    this.activeMediaEngine = "livekit-1to1";
+
+    const resp = await fetch(`${CallManager.HTTP_SERVER_URL}/api/livekit-token`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "Authorization": `Bearer ${this.authToken || ""}`,
+        "X-User-Id": this.myId || "",
+      },
+      body: JSON.stringify({
+        callId: roomName,
+        userId: this.myId,
+      }),
+    });
+    if (!resp.ok) {
+      const errBody = await resp.json().catch(() => ({}));
+      throw new Error(errBody.error || `HTTP ${resp.status}`);
+    }
+    const tokenData = await resp.json();
+    console.log(`✅ [1-à-1][LiveKit] Serveur SFU actif: ${tokenData.url} | Room: ${tokenData.roomName}`);
+
+    this.showInterface(isVideo ? this.interfaceVideo : this.interfaceSender);
+    if (isVideo) {
+      this.setCallingState(true);
+      this.setIncomingVideoState(false);
+      this.showControls();
+    }
+
+    const localVideoEl = document.getElementById("local-video");
+    const remoteVideoEl = document.getElementById("remote-video");
+    const remoteAudioEl = document.getElementById("remoteAudio");
+
+    if (this.livekit1to1) {
+      await this.livekit1to1.leave().catch(() => {});
+    }
+
+    this.livekit1to1 = new window.LiveKitManager({
+      localVideoEl: isVideo ? localVideoEl : null,
+      remoteContainerEl: null,
+      onTrackSubscribed: ({ track, participant }) => {
+        console.log("🎥 [1-à-1][LiveKit] TrackSubscribed:", track.kind, participant.identity);
+        if (track.kind === "audio" && remoteAudioEl) {
+          track.attach(remoteAudioEl);
+          remoteAudioEl.muted = false;
+          remoteAudioEl.volume = 1.0;
+          if (typeof remoteAudioEl.play === "function") {
+            remoteAudioEl.play().catch(() => {});
+          }
+        }
+        if (track.kind === "video" && remoteVideoEl) {
+          track.attach(remoteVideoEl);
+          remoteVideoEl.playsInline = true;
+          remoteVideoEl.autoplay = true;
+          if (typeof remoteVideoEl.play === "function") {
+            remoteVideoEl.play().catch(() => {});
+          }
+          if (track.mediaStreamTrack) {
+            this.remoteStreamRef = new MediaStream([track.mediaStreamTrack]);
+          }
+          this.setCallingState(false);
+          this.showControls();
+        }
+      },
+      onParticipantLeft: () => {
+        if (this.activeMediaEngine === "livekit-1to1") {
+          this.hangUp(false);
+        }
+      },
+      onConnectionStateChanged: (state) => {
+        if (state === "disconnected" && this.activeMediaEngine === "livekit-1to1") {
+          this.hangUp(false);
+        }
+      },
+      onError: (err) => {
+        console.error("❌ [1-à-1][LiveKit] Erreur:", err);
+        this.showCallToast("Erreur média appel");
+      },
+    });
+
+    await this.livekit1to1.join({
+      url: tokenData.url,
+      token: tokenData.token,
+      video: !!isVideo,
+      audio: true,
+    });
+
+    this.isMuted = false;
+    this.isCameraOff = !isVideo;
+    this.updateMicUI?.();
+    this.updateCameraIcon?.();
+    this.startTimer();
+    this.updateStatus("Appel connecté");
+    if (typeof this.setAudioRoute === "function") {
+      this.setAudioRoute(isVideo ? "speaker" : "earpiece");
     }
   };
 
@@ -3834,6 +3991,29 @@ button, [role="button"] { cursor: pointer; }
     }
 
     this.stopVibration();
+
+    // Chemin LiveKit 1-à-1 : pas d'offre/réponse SDP Mesh
+    if (this.incomingCallEngine === "livekit" && typeof window.LiveKitManager === "function") {
+      const roomName = this.incomingCallRoomName || this.currentCallId;
+      try {
+        this.updateStatus("Connexion à l'appel...");
+        this.sendSignal({
+          type: "answer-call",
+          targetId: this.targetUserId,
+          callId: this.currentCallId,
+          roomName,
+          engine: "livekit",
+          answer: null,
+        });
+        await this._joinOneToOneViaLiveKit(roomName, this.isVideoCall);
+      } catch (error) {
+        console.error("❌ Erreur acceptation appel LiveKit 1-à-1:", error);
+        this.hangUp();
+      } finally {
+        this._acceptInProgress = false;
+      }
+      return;
+    }
 
     if (!this.pendingOffer) {
       if (this.currentCallId) {
@@ -3909,6 +4089,29 @@ button, [role="button"] { cursor: pointer; }
   answerIncomingCall = async () => {
     console.log("🚀 [iOS] answerIncomingCall() démarre");
     this.stopVibration();
+
+    // Chemin LiveKit 1-à-1 : pas d'offre/réponse SDP Mesh
+    if (this.incomingCallEngine === "livekit" && typeof window.LiveKitManager === "function") {
+      const roomName = this.incomingCallRoomName || this.currentCallId;
+      try {
+        this.updateStatus("Connexion à l'appel...");
+        this.sendSignal({
+          type: "answer-call",
+          targetId: this.targetUserId,
+          callId: this.currentCallId,
+          roomName,
+          engine: "livekit",
+          answer: null,
+        });
+        await this._joinOneToOneViaLiveKit(roomName, this.isVideoCall);
+      } catch (error) {
+        console.error("❌ Erreur acceptation appel LiveKit 1-à-1:", error);
+        this.hangUp();
+      } finally {
+        this._acceptInProgress = false;
+      }
+      return;
+    }
 
     if (!this.pendingOffer) {
       if (this.currentCallId) {
@@ -4599,6 +4802,18 @@ showLocalStorageOnScreen = () => {
       this._cameraTrackBackup = null;
     }
 
+    // LiveKit 1-à-1 : fermer proprement la session SFU
+    if (this.activeMediaEngine === "livekit-1to1" || this.livekit1to1) {
+      if (this.livekit1to1) {
+        this.livekit1to1.leave().catch((e) => console.warn("hangUp LiveKit 1-à-1:", e));
+        this.livekit1to1 = null;
+      }
+      this.activeMediaEngine = "none";
+      this._oneToOneLiveKitPending = false;
+      this.incomingCallEngine = "mesh";
+      this.incomingCallRoomName = null;
+    }
+
     if (sendSignalToPeer && this.targetUserId) {
       this.sendSignal({
         type: "call-end",
@@ -4750,7 +4965,20 @@ showLocalStorageOnScreen = () => {
     if (toast) toast.classList.remove("show");
   };
 
-  toggleMicrophone = () => {
+  toggleMicrophone = async () => {
+    if (this.activeMediaEngine === "livekit-1to1" && this.livekit1to1) {
+      this.isMuted = await this.livekit1to1.toggleMute();
+      this.updateMicUI();
+      if (this.isMuted) this.showCallToast("Micro coupé");
+      if (this.targetUserId) {
+        this.sendSignal({
+          type: "peer-mic-state",
+          targetId: this.targetUserId,
+          muted: this.isMuted,
+        });
+      }
+      return;
+    }
     if (!this.localStream) return;
     const audioTrack = this.localStream.getAudioTracks()[0];
     if (!audioTrack) return;
@@ -4848,16 +5076,6 @@ showLocalStorageOnScreen = () => {
       console.log("🔊 [JS] setAudioRoute demandé:", route);
       if (!window.cordova || !cordova.exec) {
         // Mode navigateur : simuler le changement
-        this.currentAudioRoute = route;
-        this.isSpeakerOn = route === "speaker";
-        this.updateAudioRouteIcon();
-        resolve(route);
-        return;
-      }
-
-      // Vérifier si le plugin existe
-      if (!cordova.plugins || !cordova.plugins.AudioRoutePlugin) {
-        console.warn("⚠️ [JS] AudioRoutePlugin non disponible, simulation locale");
         this.currentAudioRoute = route;
         this.isSpeakerOn = route === "speaker";
         this.updateAudioRouteIcon();
@@ -5280,6 +5498,14 @@ showLocalStorageOnScreen = () => {
   };
 
   toggleCamera = async () => {
+    if (this.activeMediaEngine === "livekit-1to1" && this.livekit1to1) {
+      this.isCameraOff = await this.livekit1to1.toggleCamera();
+      this.updateCameraIcon();
+      this.sendCameraState();
+      if (this.isCameraOff) this.showCallToast("Caméra coupée");
+      this.showLocalVideoPlaceholder(this.isCameraOff);
+      return;
+    }
     // Cas 1: on a déjà une piste vidéo locale
     if (this.localStream && this.localStream.getVideoTracks().length > 0) {
       const videoTrack = this.localStream.getVideoTracks()[0];
@@ -8836,7 +9062,7 @@ showLocalStorageOnScreen = () => {
     if (showVideo) {
       video.muted = true;
       if (video.srcObject !== stream) {
-        console.log(`📹 [GROUPE] Attachement vidéo pour ${userId} - showVideo: ${showVideo}, hasVideoTrack: ${hasVideoTrack}`);
+        console.log(`📹 [GROUPE] Attachement vidéo pour ${userId} - showVideo: ${showVideo}, hasVideoTrack: ${hasVideoTrack}  ${stream}`);
         video.srcObject = stream;
       }
       const p = video.play();
@@ -8916,6 +9142,11 @@ showLocalStorageOnScreen = () => {
   pollGroupSpeaker = () => {
     const ctx = this.groupAudioCtx;
     if (!ctx) return;
+
+    if(ctx){
+        console.log(ctx.connectWebSocket)
+    }
+  
 
     // Liste des flux à mesurer : le mien (si micro actif) + ceux des pairs.
     const sources = [];

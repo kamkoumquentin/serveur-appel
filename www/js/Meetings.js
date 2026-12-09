@@ -329,8 +329,8 @@ Meetings.prototype.handleMeetingJoined = async function(data) {
   this.meetingCreatedBy = data.createdBy || data.hostId || null;
   this.isMeetingHost = !!(this.meetingCreatedBy && this.meetingCreatedBy === this.myId);
 
-  // Feature flag : LiveKit SFU si demandé par le serveur, sinon Mesh existant
-  const useLiveKit = data.engine === "livekit" && typeof window.LiveKitManager === "function";
+  // Feature flag : LiveKit SFU par défaut pour les tests (Mesh uniquement si explicitement demandé)
+  const useLiveKit = (data.engine || "livekit") === "livekit" && typeof window.LiveKitManager === "function";
   if (useLiveKit) {
     await this._joinMeetingViaLiveKit(data);
     return;
@@ -431,6 +431,7 @@ Meetings.prototype._joinMeetingViaLiveKit = async function(data) {
       throw new Error(errBody.error || `HTTP ${resp.status}`);
     }
     tokenData = await resp.json();
+    console.log(`✅ [MEETING][LiveKit] Serveur SFU actif: ${tokenData.url} | Room: ${tokenData.roomName}`);
   } catch (error) {
     console.error("❌ [MEETING][LiveKit] Échec récupération token:", error);
     this.showCallToast(error.message || "Connexion LiveKit impossible");
@@ -600,7 +601,7 @@ Meetings.prototype._joinMeetingViaLiveKit = async function(data) {
 
 Meetings.prototype.handleMeetingReconnect = async function(data) {
   console.log("📅 [MEETING] Reconnexion à la réunion demandée:", data.roomId);
-  if (data.engine === "livekit" && typeof window.LiveKitManager === "function") {
+  if ((data.engine || "livekit") === "livekit" && typeof window.LiveKitManager === "function") {
     await this._joinMeetingViaLiveKit(data);
     return;
   }
@@ -4059,7 +4060,12 @@ Meetings.MeetingService = class MeetingService {
    */
   async loadMeetingByCode(code) {
     try {
-      const response = await fetch(`${CallManager.HTTP_SERVER_URL}/api/meeting/by-code/${code}`);
+      const response = await fetch(`${CallManager.HTTP_SERVER_URL}/api/meeting/by-code/${code}`, {
+        headers: {
+          "Authorization": `Bearer ${window.callManager?.authToken || ""}`,
+          "X-User-Id": window.callManager?.myId || "",
+        },
+      });
       if (!response.ok) throw new Error('Réunion introuvable');
       const meeting = await response.json();
       this.currentMeeting = meeting;

@@ -17,7 +17,9 @@ const LIVEKIT_URL = process.env.LIVEKIT_URL || "";
 const LIVEKIT_HTTP_URL = process.env.LIVEKIT_HTTP_URL || "";
 const LIVEKIT_API_KEY = process.env.LIVEKIT_API_KEY || "";
 const LIVEKIT_API_SECRET = process.env.LIVEKIT_API_SECRET || "";
-const MEETINGS_ENGINE = process.env.MEETINGS_ENGINE === "livekit" ? "livekit" : "mesh";
+const MEETINGS_ENGINE = process.env.MEETINGS_ENGINE === "mesh" ? "mesh" : "livekit";
+const CALLS_ENGINE = process.env.CALLS_ENGINE === "mesh" ? "mesh" : "livekit";
+console.log(`🎥 [LIVEKIT] Moteur réunions: ${MEETINGS_ENGINE} | Moteur 1-à-1: ${CALLS_ENGINE} | Serveur LiveKit: ${LIVEKIT_URL || "NON CONFIGURÉ"}`);
 
 // Imports Firebase Admin v10+ / v11+
 const { initializeApp, cert } = require("firebase-admin/app");
@@ -177,6 +179,8 @@ function requireAuth(req, res, next) {
 
 // Stockage temporaire en mémoire RAM pour les offres d'appel (évite de surcharger FCM)
 const pendingCalls = new Map();
+// Appels 1-à-1 LiveKit actifs (callId -> { from, targetId, isVideo, status, engine, roomName })
+const activeOneToOneCalls = new Map();
 
 // Rate limiter pour les tentatives de join de réunion (IP → {count, lastAttempt})
 const meetingJoinRateLimiter = new Map();
@@ -1646,7 +1650,7 @@ class MeetingManager {
           title,
           code: meetingData.code,
           createdBy: excludeUserId,
-          engine: meetingData.engine || MEETINGS_ENGINE,
+          engine: MEETINGS_ENGINE === "livekit" ? "livekit" : (meetingData.engine || MEETINGS_ENGINE),
         }));
         notifiedUsers[waitingUserId] = true;
       } else {
@@ -2398,7 +2402,7 @@ class MeetingManager {
             isVideo: meeting.isVideo,
             title: meeting.title,
              code: meeting.code,
-            engine: meeting.engine || MEETINGS_ENGINE,
+            engine: MEETINGS_ENGINE === "livekit" ? "livekit" : (meeting.engine || MEETINGS_ENGINE),
           }));
 
           // Marquer comme notifié
@@ -3353,17 +3357,44 @@ async function createLiveKitToken({ userId, displayName, roomName, canPublish = 
 
 /**
  * POST /api/livekit-token
- * Génère un jeton LiveKit pour rejoindre une réunion existante.
- * Body : { meetingId?, code?, userId? } (userId ou X-User-Id requis par requireAuth)
+ * Génère un jeton LiveKit pour rejoindre une réunion existante OU un appel 1-à-1 LiveKit.
+ * Body : { meetingId?, code?, callId?, userId? } (userId ou X-User-Id requis par requireAuth)
  */
 app.post("/api/livekit-token", requireAuth, async (req, res) => {
   try {
     const userId = req.authUserId;
+    const rawCallId = String(req.body?.callId || "").trim();
     const rawMeetingId = String(req.body?.meetingId || "").trim();
     const rawCode = String(req.body?.code || "").trim();
 
+    // Cas 1 : Appel 1-à-1 LiveKit (sans écriture Firestore)
+    if (rawCallId) {
+      const callData = activeOneToOneCalls.get(rawCallId) || pendingCalls.get(rawCallId);
+      if (!callData) {
+        return res.status(404).json({ error: "Appel introuvable ou expiré" });
+      }
+      if (callData.from !== userId && callData.targetId !== userId) {
+        return res.status(403).json({ error: "Accès refusé à cet appel" });
+      }
+      const roomName = callData.roomName || rawCallId;
+      const displayName = getUserDisplayName(userId) || userId;
+      const token = await createLiveKitToken({
+        userId,
+        displayName,
+        roomName,
+        canPublish: true,
+      });
+      console.log(`🔑 [LIVEKIT] Token 1-à-1 généré pour ${userId} -> room ${roomName} (${LIVEKIT_URL})`);
+      return res.json({
+        token,
+        url: LIVEKIT_URL,
+        roomName,
+        callId: rawCallId,
+      });
+    }
+
     if (!rawMeetingId && !rawCode) {
-      return res.status(400).json({ error: "meetingId ou code requis" });
+      return res.status(400).json({ error: "meetingId, code ou callId requis" });
     }
 
     // Récupérer la réunion par meetingId ou par code (XXX-XXX-XXX)
@@ -3407,6 +3438,8 @@ app.post("/api/livekit-token", requireAuth, async (req, res) => {
       roomName,
       canPublish: true,
     });
+
+    console.log(`🔑 [LIVEKIT] Token généré pour ${userId} -> room ${roomName} (${LIVEKIT_URL})`);
 
     return res.json({
       token,
@@ -3623,20 +3656,34 @@ wss.on("connection", (ws) => {
         const targetUser = users.get(targetId);
         const targetWs = targetUser?.ws;
         const callTypeLabel = isVideo ? "vidéo" : "audio";
+        const callEngine = data.engine === "livekit" ? "livekit" : (data.engine === "mesh" ? "mesh" : CALLS_ENGINE);
 
         const newCallId = `call_${Date.now()}_${ws.userId}`;
         const notificationId =
           data.notId || Math.floor(100000 + Math.random() * 900000);
 
-        // Enregistrement de l'appel avec le statut RINGING
-        pendingCalls.set(newCallId, {
+        const callRecord = {
           from: ws.userId,
           targetId: targetId,
-          offer: offer,
+          offer: offer || null,
           isVideo: !!isVideo,
           status: "RINGING",
           notId: notificationId,
-        });
+          engine: callEngine,
+          roomName: newCallId,
+        };
+
+        // Enregistrement de l'appel avec le statut RINGING
+        pendingCalls.set(newCallId, callRecord);
+        if (callEngine === "livekit") {
+          activeOneToOneCalls.set(newCallId, callRecord);
+          ws.send(JSON.stringify({
+            type: "livekit-call-ready",
+            callId: newCallId,
+            roomName: newCallId,
+            targetId,
+          }));
+        }
 
         setTimeout(() => pendingCalls.delete(newCallId), 45000);
 
@@ -3646,9 +3693,11 @@ wss.on("connection", (ws) => {
               type: "incoming-call",
               callId: newCallId,
               from: ws.userId,
-              offer: offer,
+              offer: offer || null,
               isVideo: !!isVideo,
               notId: notificationId,
+              engine: callEngine,
+              roomName: newCallId,
             }),
           );
 
@@ -3683,7 +3732,7 @@ wss.on("connection", (ws) => {
 
       // 3. Récupérer l'offre SDP complète si l'application est ouverte via la notification FCM
       if (type === "get-offer") {
-        const callData = pendingCalls.get(callId);
+        const callData = pendingCalls.get(callId) || activeOneToOneCalls.get(callId);
         if (callData) {
           ws.send(
             JSON.stringify({
@@ -3692,6 +3741,8 @@ wss.on("connection", (ws) => {
               from: callData.from,
               offer: callData.offer,
               isVideo: callData.isVideo,
+              engine: callData.engine || "mesh",
+              roomName: callData.roomName || callId,
             }),
           );
         } else {
@@ -3710,11 +3761,17 @@ wss.on("connection", (ws) => {
       // Pourquoi : Transmettre la réponse SDP à l'appelant
       if (type === "answer-call") {
         // Retrouver l'appel associé et passer son statut à ACCEPTED
+        let matchedCall = null;
         for (const [cId, callData] of pendingCalls.entries()) {
           if (callData.from === targetId || callData.targetId === ws.userId) {
             callData.status = "ACCEPTED";
+            matchedCall = callData;
             break;
           }
+        }
+        if (!matchedCall && data.callId && activeOneToOneCalls.has(data.callId)) {
+          matchedCall = activeOneToOneCalls.get(data.callId);
+          matchedCall.status = "ACCEPTED";
         }
 
         const targetWs = users.get(targetId)?.ws;
@@ -3722,8 +3779,10 @@ wss.on("connection", (ws) => {
           targetWs.send(
             JSON.stringify({
               type: "call-answered",
-              answer: answer,
+              answer: answer || null,
               from: ws.userId, // Ajout de l'identifiant de l'expéditeur
+              engine: data.engine || matchedCall?.engine || "mesh",
+              roomName: data.roomName || matchedCall?.roomName || data.callId || null,
             }),
           );
         }
@@ -3749,6 +3808,13 @@ wss.on("connection", (ws) => {
 
       // 6. Refus d'un appel
       if (type === "call-refused") {
+        for (const [cId, callData] of activeOneToOneCalls.entries()) {
+          if ((callData.from === targetId && callData.targetId === ws.userId) ||
+              (callData.from === ws.userId && callData.targetId === targetId)) {
+            activeOneToOneCalls.delete(cId);
+            break;
+          }
+        }
         const targetWs = users.get(targetId)?.ws;
         if (targetWs && targetWs.readyState === WebSocket.OPEN) {
           targetWs.send(
@@ -3763,6 +3829,13 @@ wss.on("connection", (ws) => {
 
       // 7. Fin d'un appel
       if (type === "call-end") {
+        for (const [cId, callData] of activeOneToOneCalls.entries()) {
+          if ((callData.from === ws.userId && callData.targetId === targetId) ||
+              (callData.from === targetId && callData.targetId === ws.userId)) {
+            activeOneToOneCalls.delete(cId);
+            break;
+          }
+        }
         // Recherche si l'appel était toujours au statut RINGING lors du raccrochage
         for (const [cId, callData] of pendingCalls.entries()) {
           if (callData.from === ws.userId && callData.targetId === targetId) {
@@ -4532,7 +4605,7 @@ wss.on("connection", (ws) => {
             endsAt: meeting.endsAt,
             durationMin: meeting.durationMin,
             isVideo: meeting.isVideo,
-            engine: meeting.engine || MEETINGS_ENGINE,
+            engine: MEETINGS_ENGINE === "livekit" ? "livekit" : (meeting.engine || MEETINGS_ENGINE),
             // Musique ignorée (trop volumineuse/invalide) : la réunion existe
             // quand même, l'hôte est simplement informé.
             ...(waitingMusicSkipped ? { musicSkipped: true, musicSkippedReason: waitingMusicSkipped } : {}),
@@ -4639,7 +4712,7 @@ wss.on("connection", (ws) => {
                 title: result.title,
                 code: result.code,
                 createdBy: result.createdBy,
-                engine: result.engine || MEETINGS_ENGINE,
+                engine: MEETINGS_ENGINE === "livekit" ? "livekit" : (result.engine || MEETINGS_ENGINE),
               }),
             );
             console.log(`[MEETING] meeting-joined envoyé à ${ws.userId} (salle ${result.roomId})`);
@@ -4803,7 +4876,7 @@ wss.on("connection", (ws) => {
               title: result.title,
               code: result.code,
               createdBy: result.createdBy || ws.userId,
-              engine: result.engine || MEETINGS_ENGINE,
+              engine: MEETINGS_ENGINE === "livekit" ? "livekit" : (result.engine || MEETINGS_ENGINE),
             }));
             console.log(`[MEETING] meeting-force-start OK: ${result.roomId} pour ${ws.userId}`);
 
@@ -4955,7 +5028,7 @@ wss.on("connection", (ws) => {
                 title: result.title,
                 code: result.code,
                 createdBy: result.createdBy,
-                engine: result.engine || MEETINGS_ENGINE,
+                engine: MEETINGS_ENGINE === "livekit" ? "livekit" : (result.engine || MEETINGS_ENGINE),
               }));
             }
 
@@ -4970,7 +5043,7 @@ wss.on("connection", (ws) => {
                 title: result.title,
                 code: result.code,
                 createdBy: result.createdBy,
-                engine: result.engine || MEETINGS_ENGINE,
+                engine: MEETINGS_ENGINE === "livekit" ? "livekit" : (result.engine || MEETINGS_ENGINE),
               }));
             }
             // Confirmer à l'hôte

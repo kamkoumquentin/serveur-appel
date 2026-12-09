@@ -59,7 +59,7 @@
 
     <!-- 2. CONFIGURATION SPÉCIFIQUE ANDROID -->
     <platform name="android">
-        <!-- TEMPORAIRE DEV LOCAL (HTTP 192.168.1.222:3000) : retirer avant build prod HTTPS -->
+        <!-- TEST ENTREPRISE (ws://165.211.23.186:7880 sans SSL) : retirer quand wss:// sera en place -->
         <preference name="scheme" value="http" />
 
         <!-- CONFIGURATION google pour les notification  -->
@@ -164,6 +164,10 @@
         <!-- AJOUT : icône utilisée par la notification d'appel -->
         <resource-file src="src/android/style_incoming_call.xml" 
                         target="app/src/main/res/values/style_incoming_call.xml" />
+
+        <!-- AJOUT : routage audio natif Android (écouteur, haut-parleur, Bluetooth) -->
+        <resource-file src="src/android/AudioRoutePlugin.java"
+                        target="app/src/main/java/com/callapp/terminal/AudioRoutePlugin.java" />
 
         <feature name="AudioRoutePlugin">
             <param name="android-package" value="com.callapp.terminal.AudioRoutePlugin" />
