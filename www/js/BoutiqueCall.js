@@ -4,6 +4,7 @@
   const button = document.getElementById("btn-boutique-test");
   const contact = document.getElementById("boutique-contact");
   const remoteAudio = document.getElementById("remoteAudio");
+  const apiBaseUrl = "https://serveur-appel.onrender.com";
   let livekit = null;
   let agentWindow = null;
   let agentFrame = null;
@@ -18,7 +19,7 @@
   let aminaAnswered = false;
 
   async function updateNotice(state, keepalive) {
-    const response = await fetch(`${CallManager.HTTP_SERVER_URL}/api/boutique-notice`, {
+    const response = await fetch(`${apiBaseUrl}/api/boutique-notice`, {
       method: "POST",
       keepalive: !!keepalive,
       headers: {
@@ -87,7 +88,7 @@
         }
       };
 
-      const response = await fetch(`${CallManager.HTTP_SERVER_URL}/api/boutique-token`, {
+      const response = await fetch(`${apiBaseUrl}/api/boutique-token`, {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
@@ -177,6 +178,7 @@
       agentFrame.title = "Voix de la boutique";
       agentFrame.tabIndex = -1;
       agentFrame.setAttribute("aria-hidden", "true");
+      agentFrame.setAttribute("allow", "autoplay; microphone");
       agentFrame.style.position = "fixed";
       agentFrame.style.width = "1px";
       agentFrame.style.height = "1px";

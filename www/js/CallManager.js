@@ -5,18 +5,11 @@
 class CallManager {
   // static SIGNALING_SERVER_URL = 'wss://api.furthermarket.com:8088';
   static get HTTP_SERVER_URL() {
-    const { hostname, port, origin } = window.location;
-    const localHost = hostname === "localhost" || hostname === "127.0.0.1";
-    if ((localHost && port === "3001") || hostname.endsWith(".trycloudflare.com")) {
-      return origin;
-    }
-    return "http://localhost:3001";
+    return "https://serveur-appel.onrender.com";
   }
 
   static get SIGNALING_SERVER_URL() {
-    return CallManager.HTTP_SERVER_URL
-      .replace(/^https:/, "wss:")
-      .replace(/^http:/, "ws:");
+    return "wss://serveur-appel.onrender.com";
   }
 
   static CALLS_ENGINE = "livekit"; // "livekit" | "mesh" pour les appels 1-à-1

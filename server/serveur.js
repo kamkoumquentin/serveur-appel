@@ -3508,7 +3508,7 @@ app.post("/api/livekit-token", requireAuth, async (req, res) => {
   }
 });
 
-app.post("/api/boutique-token", requireAuth, async (req, res) => {
+app.post("/api/boutique-token", async (req, res) => {
   try {
     const callId = String(req.body?.callId || "");
     const role = String(req.body?.role || "");
@@ -3542,13 +3542,13 @@ app.post("/api/boutique-token", requireAuth, async (req, res) => {
 
 let boutiqueNotice = null;
 
-app.get("/api/boutique-notice", requireAuth, (req, res) => {
+app.get("/api/boutique-notice", (req, res) => {
   res.json({ notice: boutiqueNotice });
 });
 
-app.post("/api/boutique-notice", requireAuth, (req, res) => {
+app.post("/api/boutique-notice", (req, res) => {
   const callId = String(req.body?.callId || "");
-  const state = String(req.body?.state || "");
+  const state = String(req.body?.status || req.body?.state || "");
   if (!/^[a-z0-9-]{8,40}$/i.test(callId) || !["listening", "answering", "answered", "ended"].includes(state)) {
     return res.status(400).json({ error: "État d'appel boutique invalide" });
   }
@@ -3557,15 +3557,17 @@ app.post("/api/boutique-notice", requireAuth, (req, res) => {
     boutiqueNotice = {
       callId,
       state,
+      status: state,
       message: "Appel en cours pour la Boutique Soleil. Quelqu’un écoute le message. Tu n’es pas en ligne.",
     };
   } else if (boutiqueNotice?.callId === callId) {
     if (state === "answering") {
-      boutiqueNotice = { ...boutiqueNotice, state };
+      boutiqueNotice = { ...boutiqueNotice, state, status: state };
     } else {
       boutiqueNotice = {
         callId,
         state,
+        status: state,
         message: state === "answered" ? "Amina est en ligne" : "Appel terminé",
       };
     }

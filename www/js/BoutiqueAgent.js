@@ -5,12 +5,7 @@
   const callId = new URLSearchParams(window.location.search).get("callId");
   const userId = localStorage.getItem("myUserID");
   const authToken = localStorage.getItem("app_auth_token");
-  const { hostname, port, origin } = window.location;
-  const localHost = hostname === "localhost" || hostname === "127.0.0.1";
-  const apiBaseUrl =
-    (localHost && port === "3001") || hostname.endsWith(".trycloudflare.com")
-      ? origin
-      : "http://localhost:3001";
+  const apiBaseUrl = "https://serveur-appel.onrender.com";
   let livekit = null;
   let room = null;
   let audioContext = null;
@@ -55,6 +50,7 @@
       if (event.data?.callId !== callId) return;
       if (event.data.type === "answer") {
         isAnswered = true;
+        stopNoticePolling();
         stopActivePlayback().catch((error) => console.error("Arrêt de la voix impossible:", error));
         status.textContent = "Amina décroche…";
       } else if (
@@ -85,17 +81,19 @@
         const data = await response.json();
         if (data.notice?.callId !== callId) return;
 
-        if (data.notice.state === "answering" || data.notice.state === "answered") {
+        const noticeStatus = data.notice.status || data.notice.state;
+        if (noticeStatus === "answering" || noticeStatus === "answered") {
           isAnswered = true;
+          stopNoticePolling();
           await stopActivePlayback();
-          status.textContent = data.notice.state === "answered" ? "Amina est en ligne" : "Amina décroche…";
-        } else if (data.notice.state === "ended") {
+          status.textContent = noticeStatus === "answered" ? "Amina est en ligne" : "Amina décroche…";
+        } else if (noticeStatus === "ended") {
           await finishCall();
         }
       } catch (error) {
         console.error("Lecture de l’avis boutique impossible:", error);
       }
-    }, 150);
+    }, 1000);
 
     await playAudio("audio/boutique-salutation.wav", () => {
       status.textContent = "En attente de la question.";
@@ -199,7 +197,7 @@
   async function finishCall() {
     if (isFinished) return;
     isFinished = true;
-    if (noticePoll) window.clearInterval(noticePoll);
+    stopNoticePolling();
     if (answerChannel) {
       answerChannel.close();
       answerChannel = null;
@@ -225,12 +223,19 @@
         body: JSON.stringify({ callId, state: "ended" }),
       }).catch((updateError) => console.error(updateError));
     }
-    if (noticePoll) window.clearInterval(noticePoll);
+    stopNoticePolling();
     if (answerChannel) answerChannel.close();
     await stopActivePlayback().catch((stopError) => console.error(stopError));
     if (livekit) await livekit.leave().catch((leaveError) => console.error(leaveError));
     if (audioContext && audioContext.state !== "closed") {
       await audioContext.close().catch((closeError) => console.error(closeError));
+    }
+  }
+
+  function stopNoticePolling() {
+    if (noticePoll !== null) {
+      window.clearInterval(noticePoll);
+      noticePoll = null;
     }
   }
 })();

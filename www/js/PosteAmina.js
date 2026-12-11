@@ -3,12 +3,7 @@
 
   const notice = document.getElementById("boutique-notice");
   const answerButton = document.getElementById("boutique-answer");
-  const { hostname, port, origin } = window.location;
-  const localHost = hostname === "localhost" || hostname === "127.0.0.1";
-  const apiBaseUrl =
-    (localHost && port === "3001") || hostname.endsWith(".trycloudflare.com")
-      ? origin
-      : "http://localhost:3001";
+  const apiBaseUrl = "https://serveur-appel.onrender.com";
   let activeCallId = null;
   let answeredCallId = null;
   let livekit = null;
@@ -73,7 +68,7 @@
         "Authorization": `Bearer ${localStorage.getItem("app_auth_token") || ""}`,
         "X-User-Id": localStorage.getItem("myUserID") || "",
       },
-      body: JSON.stringify({ callId, state }),
+      body: JSON.stringify({ callId, status: state }),
     });
     if (!response.ok) throw new Error(`Mise à jour de l’avis impossible (HTTP ${response.status})`);
   }
@@ -96,7 +91,7 @@
     }
 
     try {
-      await setNoticeState(callId, "answering");
+      await setNoticeState(callId, "answered");
       microphoneStream = await navigator.mediaDevices.getUserMedia({ audio: true, video: false });
 
       const tokenResponse = await fetch(`${apiBaseUrl}/api/boutique-token`, {
@@ -144,7 +139,6 @@
       }
 
       answeredCallId = callId;
-      await setNoticeState(callId, "answered");
       notice.textContent = "Amina est en ligne";
       answerButton.hidden = true;
     } catch (error) {
