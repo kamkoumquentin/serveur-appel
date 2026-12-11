@@ -5,11 +5,12 @@
   const callId = new URLSearchParams(window.location.search).get("callId");
   const userId = localStorage.getItem("myUserID");
   const authToken = localStorage.getItem("app_auth_token");
-  const { hostname, port, origin, protocol } = window.location;
+  const { hostname, port, origin } = window.location;
   const localHost = hostname === "localhost" || hostname === "127.0.0.1";
-  const apiBaseUrl = window.cordova || protocol === "file:" || (localHost && port !== "3001")
-    ? "http://localhost:3001"
-    : origin;
+  const apiBaseUrl =
+    (localHost && port === "3001") || hostname.endsWith(".trycloudflare.com")
+      ? origin
+      : "http://localhost:3001";
   let livekit = null;
   let room = null;
   let audioContext = null;

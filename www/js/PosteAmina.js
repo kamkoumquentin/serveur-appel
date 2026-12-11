@@ -3,11 +3,12 @@
 
   const notice = document.getElementById("boutique-notice");
   const answerButton = document.getElementById("boutique-answer");
-  const { hostname, port, origin, protocol } = window.location;
+  const { hostname, port, origin } = window.location;
   const localHost = hostname === "localhost" || hostname === "127.0.0.1";
-  const apiBaseUrl = window.cordova || protocol === "file:" || (localHost && port !== "3001")
-    ? "http://localhost:3001"
-    : origin;
+  const apiBaseUrl =
+    (localHost && port === "3001") || hostname.endsWith(".trycloudflare.com")
+      ? origin
+      : "http://localhost:3001";
   let activeCallId = null;
   let answeredCallId = null;
   let livekit = null;

@@ -5,12 +5,12 @@
 class CallManager {
   // static SIGNALING_SERVER_URL = 'wss://api.furthermarket.com:8088';
   static get HTTP_SERVER_URL() {
-    const { hostname, port, origin, protocol } = window.location;
+    const { hostname, port, origin } = window.location;
     const localHost = hostname === "localhost" || hostname === "127.0.0.1";
-    if (window.cordova || protocol === "file:" || (localHost && port !== "3001")) {
-      return "http://localhost:3001";
+    if ((localHost && port === "3001") || hostname.endsWith(".trycloudflare.com")) {
+      return origin;
     }
-    return origin;
+    return "http://localhost:3001";
   }
 
   static get SIGNALING_SERVER_URL() {
