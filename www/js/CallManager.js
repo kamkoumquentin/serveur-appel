@@ -4,8 +4,21 @@
 
 class CallManager {
   // static SIGNALING_SERVER_URL = 'wss://api.furthermarket.com:8088';
-  static SIGNALING_SERVER_URL = "wss://serveur-appel.onrender.com";
-  static HTTP_SERVER_URL = "https://serveur-appel.onrender.com";
+  static get HTTP_SERVER_URL() {
+    const { hostname, port, origin, protocol } = window.location;
+    const localHost = hostname === "localhost" || hostname === "127.0.0.1";
+    if (window.cordova || protocol === "file:" || (localHost && port !== "3001")) {
+      return "http://localhost:3001";
+    }
+    return origin;
+  }
+
+  static get SIGNALING_SERVER_URL() {
+    return CallManager.HTTP_SERVER_URL
+      .replace(/^https:/, "wss:")
+      .replace(/^http:/, "ws:");
+  }
+
   static CALLS_ENGINE = "livekit"; // "livekit" | "mesh" pour les appels 1-à-1
   static RECONNECT_DELAY = 5000;
 
@@ -1924,7 +1937,11 @@ button, [role="button"] { cursor: pointer; }
     this.interfaceSender = document.getElementById("interface-1");
     this.interfaceVideo = document.getElementById("interface-3");
 
-    document.addEventListener("deviceready", this.onDeviceReady, false);
+    if (window.cordova) {
+      document.addEventListener("deviceready", this.onDeviceReady, false);
+    } else {
+      this.onDeviceReady();
+    }
 
     // Écouter les deep links (Android & iOS)
     document.addEventListener("deviceready", () => {
@@ -2469,7 +2486,7 @@ button, [role="button"] { cursor: pointer; }
     console.log("🔔 ===== INITIALISATION PUSH =====");
 
     if (typeof PushNotification === "undefined") {
-      console.error("❌ PushNotification est undefined");
+      if (window.cordova) console.error("❌ PushNotification est undefined");
       return;
     }
 
@@ -2683,8 +2700,8 @@ button, [role="button"] { cursor: pointer; }
     console.log("🔍 Vérification plugin WebSocket :");
     console.log("  - window.cordova:", !!window.cordova);
     console.log("  - window.CordovaWebsocketPlugin:", !!window.CordovaWebsocketPlugin);
-    console.log("  - cordova.plugins:", !!cordova?.plugins);
-    console.log("  - cordova.plugins.CordovaWebsocketPlugin:", !!cordova?.plugins?.CordovaWebsocketPlugin);
+    console.log("  - cordova.plugins:", !!window.cordova?.plugins);
+    console.log("  - cordova.plugins.CordovaWebsocketPlugin:", !!window.cordova?.plugins?.CordovaWebsocketPlugin);
 
     try {
       await fetch(CallManager.HTTP_SERVER_URL, { method: "GET", cache: "no-cache" });
@@ -2707,11 +2724,11 @@ button, [role="button"] { cursor: pointer; }
 
   createWebSocket = (onSettle) => {
     // Fallback pour le navigateur : utiliser WebSocket natif
-    const wsPlugin = window.CordovaWebsocketPlugin || cordova?.plugins?.CordovaWebsocketPlugin;
+    const wsPlugin = window.CordovaWebsocketPlugin || window.cordova?.plugins?.CordovaWebsocketPlugin;
     if (!window.cordova || !wsPlugin) {
       console.log("🌐 Mode navigateur : utilisation du WebSocket natif");
       console.log("  - window.CordovaWebsocketPlugin:", !!window.CordovaWebsocketPlugin);
-      console.log("  - cordova.plugins.CordovaWebsocketPlugin:", !!cordova?.plugins?.CordovaWebsocketPlugin);
+      console.log("  - cordova.plugins.CordovaWebsocketPlugin:", !!window.cordova?.plugins?.CordovaWebsocketPlugin);
       this.createNativeWebSocket(onSettle);
       return;
     }
@@ -2908,7 +2925,7 @@ button, [role="button"] { cursor: pointer; }
 
     console.log("📝 Inscription :", { sessionKey, userId, holderName });
 
-    const wsPlugin = window.CordovaWebsocketPlugin || cordova?.plugins?.CordovaWebsocketPlugin;
+    const wsPlugin = window.CordovaWebsocketPlugin || window.cordova?.plugins?.CordovaWebsocketPlugin;
 
     // Fallback pour le navigateur
     if (!window.cordova || !wsPlugin) {
@@ -2941,7 +2958,7 @@ button, [role="button"] { cursor: pointer; }
 
   startHeartbeat = () => {
     this.stopHeartbeat();
-    const wsPlugin = window.CordovaWebsocketPlugin || cordova?.plugins?.CordovaWebsocketPlugin;
+    const wsPlugin = window.CordovaWebsocketPlugin || window.cordova?.plugins?.CordovaWebsocketPlugin;
 
     this.heartbeatTimer = setInterval(() => {
       // Fallback pour le navigateur
@@ -2967,7 +2984,7 @@ button, [role="button"] { cursor: pointer; }
   };
 
   requestIceServers = () => {
-    const wsPlugin = window.CordovaWebsocketPlugin || cordova?.plugins?.CordovaWebsocketPlugin;
+    const wsPlugin = window.CordovaWebsocketPlugin || window.cordova?.plugins?.CordovaWebsocketPlugin;
     
     if (!window.cordova || !wsPlugin) {
       if (this.ws && this.ws.readyState === WebSocket.OPEN) {
@@ -3327,7 +3344,7 @@ button, [role="button"] { cursor: pointer; }
   };
 
   sendSignal = (data, _retries = 0) => {
-    const wsPlugin = window.CordovaWebsocketPlugin || cordova?.plugins?.CordovaWebsocketPlugin;
+    const wsPlugin = window.CordovaWebsocketPlugin || window.cordova?.plugins?.CordovaWebsocketPlugin;
 
     // Fallback pour le navigateur : utiliser WebSocket natif
     if (!window.cordova || !wsPlugin) {

@@ -148,6 +148,8 @@ app.use((req, res, next) => {
   next();
 });
 
+app.use(express.static(path.join(__dirname, "..", "www")));
+
 const server = http.createServer(app);
 const wss = new WebSocketServer({ server });
 
@@ -3506,6 +3508,72 @@ app.post("/api/livekit-token", requireAuth, async (req, res) => {
   }
 });
 
+app.post("/api/boutique-token", requireAuth, async (req, res) => {
+  try {
+    const callId = String(req.body?.callId || "");
+    const role = String(req.body?.role || "");
+    if (!/^[a-z0-9-]{8,40}$/i.test(callId) || !["caller", "agent", "amina"].includes(role)) {
+      return res.status(400).json({ error: "Paramètres d'appel boutique invalides" });
+    }
+
+    const roomName = `boutique-${callId}`;
+    const userId = role === "agent"
+      ? `boutique-soleil-${callId}`
+      : role === "amina"
+        ? `Amina-${callId}`
+        : `boutique-caller-${req.authUserId}-${callId}`;
+    const token = await createLiveKitToken({
+      userId,
+      displayName: role === "agent"
+        ? "Boutique Soleil"
+        : role === "amina"
+          ? "Amina"
+          : getUserDisplayName(req.authUserId) || req.authUserId,
+      roomName,
+      canPublish: true,
+    });
+
+    return res.json({ token, url: LIVEKIT_URL, roomName });
+  } catch (error) {
+    console.error("Erreur API POST /api/boutique-token :", error);
+    return res.status(500).json({ error: "Impossible de générer le token LiveKit boutique" });
+  }
+});
+
+let boutiqueNotice = null;
+
+app.get("/api/boutique-notice", requireAuth, (req, res) => {
+  res.json({ notice: boutiqueNotice });
+});
+
+app.post("/api/boutique-notice", requireAuth, (req, res) => {
+  const callId = String(req.body?.callId || "");
+  const state = String(req.body?.state || "");
+  if (!/^[a-z0-9-]{8,40}$/i.test(callId) || !["listening", "answering", "answered", "ended"].includes(state)) {
+    return res.status(400).json({ error: "État d'appel boutique invalide" });
+  }
+
+  if (state === "listening") {
+    boutiqueNotice = {
+      callId,
+      state,
+      message: "Appel en cours pour la Boutique Soleil. Quelqu’un écoute le message. Tu n’es pas en ligne.",
+    };
+  } else if (boutiqueNotice?.callId === callId) {
+    if (state === "answering") {
+      boutiqueNotice = { ...boutiqueNotice, state };
+    } else {
+      boutiqueNotice = {
+        callId,
+        state,
+        message: state === "answered" ? "Amina est en ligne" : "Appel terminé",
+      };
+    }
+  }
+
+  return res.json({ notice: boutiqueNotice });
+});
+
 // =========================================================
 // HEARTBEAT (Garde les connexions actives)
 // =========================================================
@@ -5710,7 +5778,7 @@ async function envoyerNotificationAppelManque(
   }
 }
 
-const PORT = process.env.PORT || 3000;
+const PORT = process.env.PORT || 3001;
 
 // =========================================================
 //  GESTION GLOBALE DES ERREURS ASYNCHRONES NON CAPTURÉES
