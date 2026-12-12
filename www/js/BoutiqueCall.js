@@ -1,9 +1,17 @@
 (function () {
   "use strict";
 
-  const button = document.getElementById("btn-boutique-test");
+  const button = document.getElementById("btn-call");
   const contact = document.getElementById("boutique-contact");
   const remoteAudio = document.getElementById("remoteAudio");
+  const callScreen = document.getElementById("boutique-call-screen");
+  const screenName = document.getElementById("boutique-screen-name");
+  const screenBadge = document.getElementById("boutique-screen-badge");
+  const callTimer = document.getElementById("boutique-call-timer");
+  const interactiveZone = document.getElementById("boutique-interactive-zone");
+  const hangupButton = document.getElementById("btn-boutique-hangup");
+  const keypad = document.getElementById("boutique-keypad");
+  const speakButton = document.getElementById("btn-boutique-speak");
   const apiBaseUrl = "https://serveur-appel.onrender.com";
   let livekit = null;
   let agentWindow = null;
@@ -13,11 +21,12 @@
   let noticeEnded = false;
   let answerChannel = null;
   let recognition = null;
-  let speakButton = null;
-  let recognitionAttempts = 0;
-  let responseSent = false;
   let aminaAnswered = false;
   let currentBoutiqueId = "BOUTIQUE-SOLEIL";
+  let timerInterval = null;
+  let callSeconds = 0;
+  let screenHideTimer = null;
+  let callCancelled = false;
 
   async function updateNotice(state, keepalive) {
     const response = await fetch(`${apiBaseUrl}/api/boutique-notice`, {
@@ -28,13 +37,16 @@
         "Authorization": `Bearer ${callManager.authToken}`,
         "X-User-Id": callManager.myId,
       },
-      body: JSON.stringify({ callId, state, boutiqueId: currentBoutiqueId }),
+      body: JSON.stringify({ callId, status: state, boutiqueId: currentBoutiqueId }),
     });
     if (!response.ok) throw new Error(`Impossible de mettre à jour l’avis boutique (HTTP ${response.status})`);
   }
 
   async function finishCall() {
-    if (!livekit) return;
+    if (!livekit) {
+      hideBoutiqueControls();
+      return;
+    }
     noticeEnded = true;
     stopRecognition();
     disableSpeakButton();
@@ -46,6 +58,7 @@
     contact.hidden = false;
     const activeLiveKit = livekit;
     livekit = null;
+    hideBoutiqueControls();
     button.disabled = false;
     await activeLiveKit.leave();
   }
@@ -65,6 +78,13 @@
     currentBoutiqueId = normalizedBoutiqueId;
     if (button.disabled) return;
     button.disabled = true;
+    noticeStarted = false;
+    noticeEnded = false;
+    aminaAnswered = false;
+    callCancelled = false;
+    const boutique = window.BOUTIQUES?.soleil || {};
+    showBoutiqueScreen(boutique);
+    hangupButton.hidden = false;
 
     try {
       if (!(window.SpeechRecognition || window.webkitSpeechRecognition)) {
@@ -77,7 +97,6 @@
         throw new Error("Connectez-vous au serveur local avant l'appel boutique.");
       }
 
-      const boutique = window.BOUTIQUES.soleil;
       callId = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
       answerChannel = new BroadcastChannel(`boutique-${callId}`);
       answerChannel.onmessage = (event) => {
@@ -85,9 +104,7 @@
         if (event.data.type === "salutation-ended") {
           showSpeakButton();
         } else if (event.data.type === "answer") {
-          aminaAnswered = true;
-          stopRecognition();
-          disableSpeakButton();
+          showAminaOnline();
         }
       };
 
@@ -106,7 +123,9 @@
       }
 
       const tokenData = await response.json();
+      if (callCancelled) return;
       await updateNotice("listening");
+      if (callCancelled) return;
       noticeStarted = true;
       livekit = new window.LiveKitManager({
         onTrackSubscribed: ({ track }) => {
@@ -119,10 +138,7 @@
         },
         onParticipantJoined: ({ identity }) => {
           if (identity === `Amina-${callId}`) {
-            aminaAnswered = true;
-            stopRecognition();
-            disableSpeakButton();
-            contact.textContent = "Amina est en ligne";
+            showAminaOnline();
             livekit.toggleMute(false).catch((error) => {
               console.error("Activation du micro de l'appelant impossible:", error);
             });
@@ -138,15 +154,22 @@
           if (state === "disconnected" && noticeStarted && !noticeEnded) {
             noticeEnded = true;
             updateNotice("ended").catch((error) => console.error(error));
+            finishCall().catch((error) => console.error("Fin de l'appel boutique impossible:", error));
           }
         },
       });
-      await livekit.join({
+      const activeLiveKit = livekit;
+      await activeLiveKit.join({
         url: tokenData.url,
         token: tokenData.token,
         video: false,
         audio: false,
       });
+      if (callCancelled) {
+        await activeLiveKit.leave().catch((error) => console.error("Déconnexion LiveKit annulée impossible:", error));
+        livekit = null;
+        return;
+      }
 
       contact.textContent = `Personne à contacter : ${boutique.agentHumain} — ${boutique.roleAgent}`;
       contact.hidden = false;
@@ -171,14 +194,137 @@
       }
       if (livekit) await livekit.leave().catch((leaveError) => console.error(leaveError));
       closeAgentHost();
+      hideBoutiqueControls();
       button.disabled = false;
     }
   }
 
   window.startBoutiqueCall = startBoutiqueCall;
-  button.addEventListener("click", () => {
-    startBoutiqueCall("BOUTIQUE-SOLEIL");
+
+  hangupButton.addEventListener("click", hangupBoutique);
+  speakButton.addEventListener("click", startQuestionRecognition);
+
+  keypad.addEventListener("click", (event) => {
+    const target = event.target.closest("button[data-response]");
+    if (!target || noticeEnded || aminaAnswered || !answerChannel) return;
+    stopRecognition();
+    updateSpeakButton();
+    contact.textContent = target.dataset.label;
+    contact.hidden = false;
+    answerChannel.postMessage({
+      type: "question-result",
+      response: target.dataset.response,
+      callId,
+    });
   });
+
+  async function hangupBoutique() {
+    callCancelled = true;
+    noticeEnded = true;
+    stopRecognition();
+    updateSpeakButton();
+    if (answerChannel) {
+      answerChannel.postMessage({ type: "hangup", callId });
+      answerChannel.close();
+      answerChannel = null;
+    }
+    closeAgentHost();
+
+    const activeLiveKit = livekit;
+    livekit = null;
+    if (activeLiveKit) {
+      await activeLiveKit.toggleMute(true).catch((error) => console.error("Coupe du micro appelant impossible:", error));
+      await activeLiveKit.leave().catch((error) => console.error("Déconnexion LiveKit appelant impossible:", error));
+    }
+
+    await updateNotice("ended", true).catch((error) => console.error("Fin de l'avis boutique impossible:", error));
+    hideBoutiqueControls();
+    button.disabled = false;
+    contact.textContent = "Appel terminé";
+    contact.hidden = false;
+  }
+
+  function hideBoutiqueControls() {
+    stopCallTimer();
+    interactiveZone.hidden = true;
+    hangupButton.hidden = true;
+    keypad.hidden = true;
+    speakButton.hidden = true;
+    contact.hidden = true;
+    button.disabled = false;
+    hideBoutiqueScreen();
+  }
+
+  function showBoutiqueScreen(boutique) {
+    if (screenHideTimer) {
+      window.clearTimeout(screenHideTimer);
+      screenHideTimer = null;
+    }
+    screenName.textContent = boutique.nom || "Boutique Soleil";
+    screenBadge.textContent = "Assistante vocale";
+    contact.textContent = "Connexion à la boutique...";
+    contact.hidden = false;
+    interactiveZone.hidden = true;
+    keypad.hidden = true;
+    speakButton.hidden = true;
+    callScreen.hidden = false;
+    callScreen.setAttribute("aria-hidden", "false");
+    window.requestAnimationFrame(() => callScreen.classList.add("is-visible"));
+    startCallTimer();
+  }
+
+  function hideBoutiqueScreen() {
+    callScreen.classList.remove("is-visible");
+    callScreen.setAttribute("aria-hidden", "true");
+    if (screenHideTimer) window.clearTimeout(screenHideTimer);
+    screenHideTimer = window.setTimeout(() => {
+      callScreen.hidden = true;
+      screenHideTimer = null;
+    }, 180);
+  }
+
+  function startCallTimer() {
+    stopCallTimer();
+    callSeconds = 0;
+    updateCallTimer();
+    timerInterval = window.setInterval(() => {
+      callSeconds += 1;
+      updateCallTimer();
+    }, 1000);
+  }
+
+  function stopCallTimer() {
+    if (timerInterval !== null) {
+      window.clearInterval(timerInterval);
+      timerInterval = null;
+    }
+  }
+
+  function updateCallTimer() {
+    const minutes = String(Math.floor(callSeconds / 60)).padStart(2, "0");
+    const seconds = String(callSeconds % 60).padStart(2, "0");
+    callTimer.textContent = `${minutes}:${seconds}`;
+    callTimer.dateTime = `PT${minutes}M${seconds}S`;
+  }
+
+  function showBoutiqueInteractive() {
+    interactiveZone.hidden = false;
+    keypad.hidden = false;
+    speakButton.hidden = false;
+    updateSpeakButton();
+  }
+
+  function showAminaOnline() {
+    aminaAnswered = true;
+    stopRecognition();
+    disableSpeakButton();
+    interactiveZone.hidden = true;
+    keypad.hidden = true;
+    speakButton.hidden = true;
+    screenBadge.textContent = "Amina est en ligne";
+    contact.textContent = "Amina est en ligne";
+    contact.hidden = false;
+  }
 
   function openAgentHost() {
     if (window.cordova) {
@@ -212,13 +358,13 @@
   }
 
   function startQuestionRecognition() {
-    if (responseSent || noticeEnded || aminaAnswered || recognition || recognitionAttempts >= 2) return;
+    if (noticeEnded || aminaAnswered || recognition) return;
     disableSpeakButton();
     startRecognitionAttempt();
   }
 
   function startRecognitionAttempt() {
-    if (responseSent || noticeEnded || aminaAnswered || recognitionAttempts >= 2) return;
+    if (noticeEnded || aminaAnswered) return;
     const Recognition = window.SpeechRecognition || window.webkitSpeechRecognition;
     if (!Recognition) {
       contact.textContent = "La reconnaissance vocale fr-FR est absente de ce navigateur.";
@@ -227,7 +373,6 @@
       return;
     }
 
-    recognitionAttempts += 1;
     let transcript = "";
     let errorCode = "";
     let activeRecognition;
@@ -259,7 +404,7 @@
     activeRecognition.onend = () => {
       if (recognition !== activeRecognition) return;
       recognition = null;
-      if (!transcript && !responseSent && !noticeEnded && !aminaAnswered) {
+      if (!transcript && !noticeEnded && !aminaAnswered) {
         showNoTranscript(errorCode);
       }
       updateSpeakButton();
@@ -276,15 +421,7 @@
   }
 
   function showSpeakButton() {
-    if (!speakButton) {
-      speakButton = document.createElement("button");
-      speakButton.type = "button";
-      speakButton.textContent = "Parler";
-      speakButton.addEventListener("click", startQuestionRecognition);
-      contact.parentNode.insertBefore(speakButton, contact.nextSibling);
-    }
-    speakButton.hidden = false;
-    updateSpeakButton();
+    showBoutiqueInteractive();
   }
 
   function showNoTranscript(errorCode) {
@@ -295,7 +432,7 @@
   function updateSpeakButton() {
     if (speakButton) {
       speakButton.disabled =
-        !!recognition || recognitionAttempts >= 2 || responseSent || noticeEnded || aminaAnswered;
+        !!recognition || noticeEnded || aminaAnswered;
     }
   }
 
@@ -309,8 +446,7 @@
       showNoTranscript();
       return;
     }
-    if (responseSent || aminaAnswered || noticeEnded || !answerChannel) return;
-    responseSent = true;
+    if (aminaAnswered || noticeEnded || !answerChannel) return;
     disableSpeakButton();
     contact.textContent = phrase;
     contact.hidden = false;
@@ -326,6 +462,7 @@
         : "fallback";
     answerChannel.postMessage({ type: "question-result", response, callId });
     stopRecognition();
+    updateSpeakButton();
   }
 
   function stopRecognition() {

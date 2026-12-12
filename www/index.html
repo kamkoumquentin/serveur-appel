@@ -9,6 +9,157 @@
   <link rel="stylesheet" href="css/index.css" />
   <link rel="stylesheet" href="css/style.css" />
   <link rel="stylesheet" href="css/meeting.css?v=5" />
+  <style>
+    #boutique-call-screen[hidden],
+    #boutique-interactive-zone[hidden],
+    #boutique-keypad[hidden],
+    #btn-boutique-speak[hidden],
+    #btn-boutique-hangup[hidden] {
+      display: none;
+    }
+
+    #boutique-call-screen {
+      position: fixed;
+      inset: 0;
+      z-index: 9999;
+      display: grid;
+      place-items: center;
+      overflow: hidden;
+      padding: max(20px, env(safe-area-inset-top)) 18px max(22px, env(safe-area-inset-bottom));
+      background: radial-gradient(circle at 50% 20%, #284059, #111c29 65%);
+      color: #f5f7fa;
+      opacity: 0;
+      transition: opacity .18s ease;
+    }
+
+    #boutique-call-screen.is-visible {
+      opacity: 1;
+    }
+
+    .boutique-call-shell {
+      display: flex;
+      width: min(100%, 440px);
+      min-height: min(620px, calc(100dvh - 42px));
+      flex-direction: column;
+      justify-content: space-between;
+      gap: 24px;
+      padding: 26px 22px;
+      border: 1px solid rgba(255, 255, 255, .12);
+      border-radius: 24px;
+      background: rgba(11, 21, 33, .76);
+      box-shadow: 0 24px 70px rgba(0, 0, 0, .35);
+    }
+
+    .boutique-screen-header {
+      display: grid;
+      grid-template-columns: 1fr auto;
+      gap: 6px 12px;
+      align-items: center;
+    }
+
+    #boutique-screen-name {
+      margin: 0;
+      font-size: clamp(24px, 7vw, 34px);
+      letter-spacing: -.04em;
+    }
+
+    #boutique-screen-badge {
+      grid-column: 1;
+      width: fit-content;
+      padding: 6px 10px;
+      border-radius: 999px;
+      background: rgba(122, 183, 255, .16);
+      color: #b8d8ff;
+      font-size: 12px;
+      font-weight: 700;
+    }
+
+    #boutique-call-timer {
+      grid-column: 2;
+      grid-row: 1 / 3;
+      color: #dce6f2;
+      font-size: 18px;
+      font-variant-numeric: tabular-nums;
+      letter-spacing: .04em;
+    }
+
+    .boutique-screen-center {
+      display: grid;
+      flex: 1;
+      place-items: center;
+      text-align: center;
+    }
+
+    #boutique-contact {
+      max-width: 100%;
+      margin: 0;
+      color: #f5f7fa;
+      font-size: clamp(18px, 5vw, 23px);
+      font-weight: 650;
+      line-height: 1.45;
+      overflow-wrap: anywhere;
+    }
+
+    #boutique-interactive-zone {
+      display: grid;
+      gap: 12px;
+    }
+
+    #boutique-keypad {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 8px;
+    }
+
+    #boutique-keypad button,
+    #btn-boutique-speak,
+    #btn-boutique-hangup {
+      min-height: 52px;
+      border: 0;
+      border-radius: 14px;
+      color: #fff;
+      cursor: pointer;
+      font: inherit;
+      font-weight: 700;
+    }
+
+    #boutique-keypad button {
+      padding: 10px 6px;
+      background: #26394d;
+      font-size: 13px;
+    }
+
+    #btn-boutique-speak {
+      background: #1769d2;
+    }
+
+    #btn-boutique-hangup {
+      width: 100%;
+      background: #c63636;
+      font-size: 16px;
+    }
+
+    #boutique-keypad button:focus-visible,
+    #btn-boutique-speak:focus-visible,
+    #btn-boutique-hangup:focus-visible {
+      outline: 3px solid #7ab7ff;
+      outline-offset: 3px;
+    }
+
+    @media (max-height: 620px) {
+      .boutique-call-shell {
+        min-height: calc(100dvh - 28px);
+        gap: 14px;
+        padding: 18px;
+      }
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+      #boutique-call-screen {
+        transition-duration: .01ms;
+      }
+    }
+  </style>
 </head>
 
 <body class="home-page">
@@ -24,10 +175,34 @@
     <section class="card id-card" aria-label="Identifiant du terminal"><div><span class="label">Votre identifiant</span><div id="my-id-display" class="id-box">G&eacute;n&eacute;ration...</div></div><button id="btn-copy" class="btn btn-secondary" type="button" onclick="copyMyId()" aria-label="Copier mon identifiant"><i class="fa-regular fa-copy"></i> Copier l'ID</button></section>
     <section class="card" aria-label="Identification manuelle"><div><p class="eyebrow">Identification</p><label class="sr-only" for="manual-user-id">Identifiant &agrave; utiliser</label><input type="text" id="manual-user-id" placeholder="Saisir un identifiant" autocomplete="off"/><button id="btn-identify-user" class="btn btn-secondary" type="button">S'identifier</button></div></section>
     <section class="card call-card"><div><p class="eyebrow">Communication directe</p><h2>Appeler</h2></div><label class="sr-only" for="target-id-input">Identifiant &agrave; appeler</label><input type="text" id="target-id-input" placeholder="Saisir un identifiant" autocomplete="off"/><div class="actions"><button id="btn-call" class="btn btn-primary" type="button" onclick="makeCall()"><i class="fa-solid fa-phone"></i> Audio</button><button id="btn-video-call" class="btn btn-secondary" type="button" onclick="makeVideoCall()"><i class="fa-solid fa-video"></i> Vid&eacute;o</button></div></section>
-    <section class="card call-card"><div><p class="eyebrow">Appel de test</p><button id="btn-boutique-test" class="btn btn-primary" type="button">Appeler la boutique test</button> <button id="btn-poste-amina" class="btn btn-secondary" type="button" onclick="window.location.href = 'poste-amina.html'">Poste d'Amina</button><p id="boutique-contact" role="status" hidden></p></div></section>
     <section class="meeting-home-section"><div><p class="eyebrow">&Eacute;changez &agrave; plusieurs</p><h2>R&eacute;unions</h2></div><div class="meeting-home-grid"><button id="btn-meeting-instant" class="meeting-home-action" type="button" onclick="startInstantMeeting()"><i class="fa-solid fa-video"></i><span>Nouvelle r&eacute;union</span><small>D&eacute;marrer tout de suite</small></button><button id="btn-meeting-join" class="meeting-home-action" type="button" onclick="showMeetingJoinView()"><i class="fa-solid fa-keyboard"></i><span>Rejoindre avec un code</span><small>Entrer dans une r&eacute;union</small></button><button id="btn-meeting-create" class="meeting-home-action" type="button" onclick="showMeetingCreateView()"><i class="fa-solid fa-calendar-plus"></i><span>Planifier</span><small>Cr&eacute;er un rendez-vous</small></button></div></section>
     <section class="Meeting_config"><p><label>liste des reunion </label><br><label>reunion en cours</label><label>reunions fermee</label></p></section>
   </main>
+
+  <div id="boutique-call-screen" hidden aria-hidden="true">
+    <div class="boutique-call-shell">
+      <header class="boutique-screen-header">
+        <h2 id="boutique-screen-name">Boutique Soleil</h2>
+        <span id="boutique-screen-badge">Assistante vocale</span>
+        <time id="boutique-call-timer" datetime="PT0M0S">00:00</time>
+      </header>
+
+      <div class="boutique-screen-center">
+        <p id="boutique-contact" role="status" aria-live="polite">Connexion à la boutique...</p>
+      </div>
+
+      <div id="boutique-interactive-zone" hidden>
+        <div id="boutique-keypad" hidden>
+          <button type="button" data-response="hours" data-label="Touche 1 : Horaires">1 — Horaires</button>
+          <button type="button" data-response="address" data-label="Touche 2 : Adresse">2 — Adresse</button>
+          <button type="button" data-response="salutation" data-label="Touche 0 : Accueil">0 — Accueil</button>
+        </div>
+        <button id="btn-boutique-speak" type="button" hidden>Parler</button>
+      </div>
+
+      <button id="btn-boutique-hangup" type="button">Raccrocher</button>
+    </div>
+  </div>
 
   <script>
     if (window.location.protocol === "file:" ||
