@@ -17,6 +17,7 @@
   let recognitionAttempts = 0;
   let responseSent = false;
   let aminaAnswered = false;
+  let currentBoutiqueId = "BOUTIQUE-SOLEIL";
 
   async function updateNotice(state, keepalive) {
     const response = await fetch(`${apiBaseUrl}/api/boutique-notice`, {
@@ -27,7 +28,7 @@
         "Authorization": `Bearer ${callManager.authToken}`,
         "X-User-Id": callManager.myId,
       },
-      body: JSON.stringify({ callId, state }),
+      body: JSON.stringify({ callId, state, boutiqueId: currentBoutiqueId }),
     });
     if (!response.ok) throw new Error(`Impossible de mettre à jour l’avis boutique (HTTP ${response.status})`);
   }
@@ -59,7 +60,9 @@
     closeAgentHost();
   });
 
-  button.addEventListener("click", async () => {
+  async function startBoutiqueCall(boutiqueId) {
+    const normalizedBoutiqueId = String(boutiqueId || "BOUTIQUE-SOLEIL").trim().toUpperCase();
+    currentBoutiqueId = normalizedBoutiqueId;
     if (button.disabled) return;
     button.disabled = true;
 
@@ -147,7 +150,7 @@
 
       contact.textContent = `Personne à contacter : ${boutique.agentHumain} — ${boutique.roleAgent}`;
       contact.hidden = false;
-      const agentUrl = `boutique-agent.html?callId=${encodeURIComponent(callId)}`;
+      const agentUrl = `boutique-agent.html?callId=${encodeURIComponent(callId)}&boutiqueId=${encodeURIComponent(normalizedBoutiqueId)}`;
       if (agentFrame) {
         agentFrame.src = agentUrl;
       } else {
@@ -170,6 +173,11 @@
       closeAgentHost();
       button.disabled = false;
     }
+  }
+
+  window.startBoutiqueCall = startBoutiqueCall;
+  button.addEventListener("click", () => {
+    startBoutiqueCall("BOUTIQUE-SOLEIL");
   });
 
   function openAgentHost() {
@@ -313,7 +321,9 @@
       .replace(/[\u0300-\u036f]/g, "");
     const response = ["ouvert", "horaire", "heure"].some((keyword) => normalized.includes(keyword))
       ? "hours"
-      : "fallback";
+      : normalized.includes("adresse") || /\bou\b/.test(normalized)
+        ? "address"
+        : "fallback";
     answerChannel.postMessage({ type: "question-result", response, callId });
     stopRecognition();
   }

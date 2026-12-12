@@ -1869,6 +1869,13 @@ button, [role="button"] { cursor: pointer; }
   constructor() {
     this.myId = null;
     this.authToken = null; // Token d'authentification pour register-user
+    this.reservedBoutiqueIds = new Set(["BOUTIQUE-SOLEIL"]);
+    fetch(`${CallManager.HTTP_SERVER_URL}/api/boutiques`, { cache: "no-store" })
+      .then((response) => response.ok ? response.json() : {})
+      .then((boutiques) => {
+        Object.keys(boutiques).forEach((id) => this.reservedBoutiqueIds.add(id.toUpperCase()));
+      })
+      .catch((error) => console.warn("Chargement des boutiques réservées impossible:", error));
     this.targetUserId = null;
     // Référence de connexion cordova-plugin-advanced-websocket (remplace
     // l'ancien objet natif WebSocket de cordova-plugin-websocket). Le plugin
@@ -3402,6 +3409,12 @@ button, [role="button"] { cursor: pointer; }
 
     if (!targetId || targetId === this.myId) {
       alert("Veuillez saisir un ID valide.");
+      return;
+    }
+
+    const normalizedTargetId = targetId.trim().toUpperCase();
+    if (!video && this.reservedBoutiqueIds.has(normalizedTargetId) && typeof window.startBoutiqueCall === "function") {
+      window.startBoutiqueCall(normalizedTargetId);
       return;
     }
 

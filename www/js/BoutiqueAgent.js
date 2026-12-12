@@ -3,6 +3,7 @@
 
   const status = document.getElementById("boutique-agent-status");
   const callId = new URLSearchParams(window.location.search).get("callId");
+  const boutiqueId = new URLSearchParams(window.location.search).get("boutiqueId") || "BOUTIQUE-SOLEIL";
   const userId = localStorage.getItem("myUserID");
   const authToken = localStorage.getItem("app_auth_token");
   const apiBaseUrl = "https://serveur-appel.onrender.com";
@@ -58,19 +59,21 @@
         !isAnswered &&
         !isFinished &&
         !replyStarted &&
-        ["hours", "fallback"].includes(event.data.response)
+        ["hours", "address", "fallback"].includes(event.data.response)
       ) {
         replyStarted = true;
         const replyFile = event.data.response === "hours"
           ? "audio/boutique-horaires.wav"
-          : "audio/boutique-repli.wav";
+          : event.data.response === "address"
+            ? "audio/boutique-adresse.wav"
+            : "audio/boutique-repli-nouveau.wav";
         playAudio(replyFile, finishAfterReply).catch(failCall);
       }
     };
 
     noticePoll = window.setInterval(async () => {
       try {
-        const response = await fetch(`${apiBaseUrl}/api/boutique-notice`, {
+        const response = await fetch(`${apiBaseUrl}/api/boutique-notice?boutiqueId=${encodeURIComponent(boutiqueId)}`, {
           cache: "no-store",
           headers: {
             "Authorization": `Bearer ${authToken}`,
@@ -189,7 +192,7 @@
         "Authorization": `Bearer ${authToken}`,
         "X-User-Id": userId,
       },
-      body: JSON.stringify({ callId, state: "ended" }),
+      body: JSON.stringify({ callId, state: "ended", boutiqueId }),
     });
     if (!response.ok) throw new Error(`Fin de l’avis boutique refusée (HTTP ${response.status})`);
   }
@@ -220,7 +223,7 @@
           "Authorization": `Bearer ${authToken}`,
           "X-User-Id": userId,
         },
-        body: JSON.stringify({ callId, state: "ended" }),
+        body: JSON.stringify({ callId, state: "ended", boutiqueId }),
       }).catch((updateError) => console.error(updateError));
     }
     stopNoticePolling();

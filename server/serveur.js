@@ -3508,6 +3508,23 @@ app.post("/api/livekit-token", requireAuth, async (req, res) => {
   }
 });
 
+const RESERVED_BOUTIQUES = {
+  "BOUTIQUE-SOLEIL": {
+    id: "BOUTIQUE-SOLEIL",
+    nom: "Boutique Soleil",
+    agentHumain: "Amina",
+    roleAgent: "commandes",
+    audioSalutation: "audio/boutique-salutation.wav",
+    audioHoraires: "audio/boutique-horaires.wav",
+    audioAdresse: "audio/boutique-adresse.wav",
+    audioRepli: "audio/boutique-repli.wav",
+  },
+};
+
+app.get("/api/boutiques", (req, res) => {
+  res.json(RESERVED_BOUTIQUES);
+});
+
 app.post("/api/boutique-token", async (req, res) => {
   try {
     const callId = String(req.body?.callId || "");
@@ -3540,25 +3557,38 @@ app.post("/api/boutique-token", async (req, res) => {
   }
 });
 
-let boutiqueNotice = null;
+const boutiqueNotices = new Map([
+  ["BOUTIQUE-SOLEIL", null],
+]);
+
+function getBoutiqueId(value) {
+  return String(value || "BOUTIQUE-SOLEIL").trim().toUpperCase();
+}
 
 app.get("/api/boutique-notice", (req, res) => {
+  const boutiqueId = getBoutiqueId(req.query?.boutiqueId);
+  if (!boutiqueNotices.has(boutiqueId)) boutiqueNotices.set(boutiqueId, null);
+  const boutiqueNotice = boutiqueNotices.get(boutiqueId);
   res.json({ notice: boutiqueNotice });
 });
 
 app.post("/api/boutique-notice", (req, res) => {
+  const boutiqueId = getBoutiqueId(req.body?.boutiqueId);
   const callId = String(req.body?.callId || "");
   const state = String(req.body?.status || req.body?.state || "");
   if (!/^[a-z0-9-]{8,40}$/i.test(callId) || !["listening", "answering", "answered", "ended"].includes(state)) {
     return res.status(400).json({ error: "État d'appel boutique invalide" });
   }
 
+  if (!boutiqueNotices.has(boutiqueId)) boutiqueNotices.set(boutiqueId, null);
+  let boutiqueNotice = boutiqueNotices.get(boutiqueId);
+
   if (state === "listening") {
     boutiqueNotice = {
       callId,
       state,
       status: state,
-      message: "Appel en cours pour la Boutique Soleil. Quelqu’un écoute le message. Tu n’es pas en ligne.",
+      message: `Appel en cours pour la ${RESERVED_BOUTIQUES[boutiqueId]?.nom || boutiqueId}. Quelqu’un écoute le message. Tu n’es pas en ligne.`,
     };
   } else if (boutiqueNotice?.callId === callId) {
     if (state === "answering") {
@@ -3573,6 +3603,7 @@ app.post("/api/boutique-notice", (req, res) => {
     }
   }
 
+  boutiqueNotices.set(boutiqueId, boutiqueNotice);
   return res.json({ notice: boutiqueNotice });
 });
 

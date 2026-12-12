@@ -1,0 +1,315 @@
+:root {
+  color-scheme: light;
+  font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  color: #172337;
+  background: #f3f6fb;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+body.amina-page {
+  min-width: 320px;
+  min-height: 100vh;
+  margin: 0;
+  padding: max(20px, env(safe-area-inset-top)) 20px max(24px, env(safe-area-inset-bottom));
+  background:
+    radial-gradient(ellipse at 50% 0, rgba(47, 119, 213, .13), transparent 42%),
+    #f3f6fb;
+  color: #172337;
+}
+
+.amina-shell {
+  display: flex;
+  width: min(100%, 560px);
+  min-height: calc(100vh - 44px);
+  flex-direction: column;
+  justify-content: center;
+  gap: 22px;
+  margin: 0 auto;
+}
+
+.amina-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.amina-back {
+  display: inline-flex;
+  min-height: 44px;
+  align-items: center;
+  gap: 9px;
+  color: #52647a;
+  font-size: 14px;
+  font-weight: 650;
+  text-decoration: none;
+}
+
+.amina-back:hover {
+  color: #1769d2;
+}
+
+.amina-back span {
+  font-size: 21px;
+  line-height: 1;
+}
+
+.amina-header-label {
+  color: #75849a;
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: .08em;
+  text-transform: uppercase;
+}
+
+.amina-card {
+  padding: clamp(24px, 7vw, 42px);
+  border: 1px solid rgba(215, 224, 235, .9);
+  border-radius: 24px;
+  background: rgba(255, 255, 255, .94);
+  box-shadow: 0 20px 55px rgba(28, 54, 87, .1);
+}
+
+.amina-card-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 36px;
+}
+
+.amina-mark {
+  display: grid;
+  width: 52px;
+  height: 52px;
+  place-items: center;
+  border-radius: 17px;
+  background: #eaf2ff;
+  color: #1769d2;
+}
+
+.amina-mark svg {
+  width: 27px;
+  height: 27px;
+  stroke: currentColor;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  stroke-width: 1.7;
+}
+
+.amina-secure {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 11px;
+  border: 1px solid #e3eaf2;
+  border-radius: 999px;
+  color: #52647a;
+  font-size: 12px;
+  font-weight: 650;
+}
+
+.amina-secure span,
+.amina-live-dot {
+  width: 8px;
+  height: 8px;
+  flex: 0 0 8px;
+  border-radius: 50%;
+  background: #d6a53c;
+}
+
+.amina-eyebrow {
+  margin: 0 0 8px;
+  color: #1769d2;
+  font-size: 12px;
+  font-weight: 750;
+  letter-spacing: .1em;
+  text-transform: uppercase;
+}
+
+.amina-card h1 {
+  margin: 0;
+  color: #172337;
+  font-size: clamp(28px, 7vw, 36px);
+  letter-spacing: -.045em;
+  line-height: 1.15;
+}
+
+.amina-intro {
+  margin: 12px 0 28px;
+  color: #64748b;
+  font-size: 15px;
+  line-height: 1.55;
+}
+
+.amina-status-card {
+  display: flex;
+  min-height: 88px;
+  align-items: center;
+  gap: 14px;
+  padding: 17px;
+  border: 1px solid #e5ebf3;
+  border-radius: 16px;
+  background: #f8fafd;
+}
+
+.amina-status-icon {
+  display: grid;
+  width: 44px;
+  height: 44px;
+  flex: 0 0 44px;
+  place-items: center;
+  border-radius: 13px;
+  background: #eaf2ff;
+  color: #1769d2;
+}
+
+.amina-status-icon svg {
+  width: 22px;
+  height: 22px;
+  stroke: currentColor;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  stroke-width: 1.7;
+}
+
+.amina-status-copy {
+  min-width: 0;
+  flex: 1;
+}
+
+.amina-status-label {
+  display: block;
+  margin-bottom: 4px;
+  color: #75849a;
+  font-size: 12px;
+  font-weight: 650;
+}
+
+#boutique-notice {
+  margin: 0;
+  color: #26364c;
+  font-size: 14px;
+  font-weight: 700;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+
+.amina-live-dot {
+  margin-left: auto;
+}
+
+.amina-answer,
+.amina-hangup {
+  display: inline-flex;
+  width: 100%;
+  min-height: 54px;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  margin-top: 16px;
+  padding: 12px 20px;
+  border: 0;
+  border-radius: 14px;
+  background: #16834c;
+  box-shadow: 0 8px 18px rgba(22, 131, 76, .2);
+  color: #fff;
+  cursor: pointer;
+  font: inherit;
+  font-size: 16px;
+  font-weight: 750;
+  transition: background .18s ease, transform .18s ease;
+}
+
+.amina-answer:hover {
+  background: #116d3e;
+}
+
+.amina-hangup {
+  background: #c63636;
+  box-shadow: 0 8px 18px rgba(198, 54, 54, .2);
+}
+
+.amina-hangup:hover {
+  background: #a92c2c;
+}
+
+.amina-answer:active,
+.amina-hangup:active {
+  transform: translateY(1px);
+}
+
+.amina-answer:focus-visible,
+.amina-hangup:focus-visible,
+.amina-back:focus-visible {
+  outline: 3px solid #7ab7ff;
+  outline-offset: 3px;
+}
+
+.amina-answer svg,
+.amina-hangup svg {
+  width: 20px;
+  height: 20px;
+  stroke: currentColor;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  stroke-width: 1.8;
+}
+
+.amina-answer[hidden],
+.amina-hangup[hidden] {
+  display: none;
+}
+
+.amina-footer {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 9px;
+  color: #75849a;
+  text-align: center;
+}
+
+.amina-footer p {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+.amina-footer-icon {
+  display: grid;
+  width: 18px;
+  height: 18px;
+  flex: 0 0 18px;
+  place-items: center;
+  border: 1px solid #aebaca;
+  border-radius: 50%;
+  font-size: 11px;
+  font-weight: 700;
+}
+
+@media (max-width: 420px) {
+  body.amina-page {
+    padding-right: 14px;
+    padding-left: 14px;
+  }
+
+  .amina-header-label {
+    font-size: 10px;
+  }
+
+  .amina-card-top {
+    margin-bottom: 28px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    scroll-behavior: auto !important;
+    transition-duration: .01ms !important;
+  }
+}
