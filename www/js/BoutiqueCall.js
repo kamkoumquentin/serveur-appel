@@ -42,7 +42,6 @@
         callId,
         status: state,
         boutiqueId: currentBoutiqueId,
-        callerId: callManager.myId,
       }),
     });
     if (!response.ok) throw new Error(`Impossible de mettre à jour l’avis boutique (HTTP ${response.status})`);
@@ -84,6 +83,7 @@
     const normalizedBoutiqueId = String(boutiqueId || "BOUTIQUE-SOLEIL").trim().toUpperCase();
     currentBoutiqueId = normalizedBoutiqueId;
     if (button.disabled) return;
+    window.__boutiqueCallActive = true;
     button.disabled = true;
     noticeStarted = false;
     noticeEnded = false;
@@ -245,6 +245,7 @@
 
     await updateNotice("ended", true).catch((error) => console.error("Fin de l'avis boutique impossible:", error));
     hideBoutiqueControls();
+    if (typeof window.hangUp === "function") window.hangUp(true);
     button.disabled = false;
     contact.textContent = "Appel terminé";
     contact.hidden = false;
@@ -258,6 +259,7 @@
     keypad.hidden = true;
     speakButton.hidden = true;
     contact.hidden = true;
+    window.__boutiqueCallActive = false;
     button.disabled = false;
     hideBoutiqueScreen();
   }
@@ -292,11 +294,17 @@
   }
 
   async function transitionToAminaOneToOne() {
+    await stopBoutiqueForHumanTakeover();
+  }
+
+  async function stopBoutiqueForHumanTakeover() {
     if (noticeEnded) return;
     noticeEnded = true;
+    callCancelled = true;
     stopRecognition();
     stopBoutiqueNoticePolling();
     if (answerChannel) {
+      answerChannel.postMessage({ type: "answer", callId });
       answerChannel.close();
       answerChannel = null;
     }
@@ -308,12 +316,11 @@
       await activeLiveKit.leave().catch((error) => console.error("Déconnexion LiveKit boutique impossible:", error));
     }
 
+    await updateNotice("answered", true).catch((error) => console.error("Mise à jour de l'avis boutique impossible:", error));
     hideBoutiqueControls();
-    window.__boutiqueAutoAccept = {
-      fromId: currentBoutiqueId,
-      expiresAt: Date.now() + 15000,
-    };
   }
+
+  window.stopBoutiqueForHumanTakeover = stopBoutiqueForHumanTakeover;
 
   function showBoutiqueScreen(boutique) {
     if (screenHideTimer) {

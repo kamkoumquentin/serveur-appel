@@ -11,8 +11,6 @@
   <link rel="stylesheet" href="css/meeting.css?v=5" />
   <style>
     #boutique-call-screen[hidden],
-    #amina-desk-panel[hidden],
-    #amina-desk-answer[hidden],
     #boutique-interactive-zone[hidden],
     #boutique-keypad[hidden],
     #btn-boutique-speak[hidden],
@@ -248,58 +246,6 @@
         transition-duration: .01ms;
       }
 
-      #amina-desk-panel {
-        position: fixed;
-        inset: 0;
-        z-index: 10000;
-        display: grid;
-        place-items: center;
-        padding: 24px;
-        background: rgba(2, 6, 23, .94);
-        color: #f8fafc;
-      }
-
-      .amina-desk-card {
-        width: min(100%, 440px);
-        padding: 24px;
-        border: 1px solid #334155;
-        border-radius: 20px;
-        background: #111827;
-        box-shadow: 0 24px 70px rgba(0, 0, 0, .35);
-        text-align: center;
-      }
-
-      #amina-desk-title {
-        margin: 0 0 18px;
-        font-size: 22px;
-      }
-
-      #amina-desk-notice {
-        margin: 0 0 20px;
-        color: #cbd5e1;
-        line-height: 1.5;
-      }
-
-      #amina-desk-answer,
-      #amina-desk-close {
-        width: 100%;
-        min-height: 52px;
-        border: 0;
-        border-radius: 14px;
-        color: #ffffff;
-        cursor: pointer;
-        font: inherit;
-        font-weight: 700;
-      }
-
-      #amina-desk-answer {
-        margin-bottom: 10px;
-        background: #16834c;
-      }
-
-      #amina-desk-close {
-        background: #334155;
-      }
     }
   </style>
 </head>
@@ -320,15 +266,6 @@
     <section class="meeting-home-section"><div><p class="eyebrow">&Eacute;changez &agrave; plusieurs</p><h2>R&eacute;unions</h2></div><div class="meeting-home-grid"><button id="btn-meeting-instant" class="meeting-home-action" type="button" onclick="startInstantMeeting()"><i class="fa-solid fa-video"></i><span>Nouvelle r&eacute;union</span><small>D&eacute;marrer tout de suite</small></button><button id="btn-meeting-join" class="meeting-home-action" type="button" onclick="showMeetingJoinView()"><i class="fa-solid fa-keyboard"></i><span>Rejoindre avec un code</span><small>Entrer dans une r&eacute;union</small></button><button id="btn-meeting-create" class="meeting-home-action" type="button" onclick="showMeetingCreateView()"><i class="fa-solid fa-calendar-plus"></i><span>Planifier</span><small>Cr&eacute;er un rendez-vous</small></button></div></section>
     <section class="Meeting_config"><p><label>liste des reunion </label><br><label>reunion en cours</label><label>reunions fermee</label></p></section>
   </main>
-
-  <section id="amina-desk-panel" hidden aria-hidden="true">
-    <div class="amina-desk-card">
-      <h2 id="amina-desk-title">Poste d'Amina — BOUTIQUE-SOLEIL</h2>
-      <p id="amina-desk-notice" role="status" aria-live="polite">En attente d'un appel boutique.</p>
-      <button id="amina-desk-answer" type="button" hidden>Décrocher</button>
-      <button id="amina-desk-close" type="button">Quitter le poste</button>
-    </div>
-  </section>
 
   <div id="boutique-call-screen" hidden aria-hidden="true">
     <div class="boutique-call-shell">
@@ -379,32 +316,34 @@
   <script src="js/CallManager.js"></script>
   <script src="js/boutiques.js"></script>
   <script src="js/BoutiqueCall.js"></script>
-  <script src="js/PosteAmina.js"></script>
   <!-- Extensions pour les réunions planifiées -->
   <script src="js/Meetings.js"></script>
   <script>
-    document.getElementById("btn-identify-user").addEventListener("click", () => {
-      const rawId = document.getElementById("manual-user-id").value.trim();
-      if (!rawId) return;
+    const manualUserIdInput = document.getElementById("manual-user-id");
+    const identifyUserButton = document.getElementById("btn-identify-user");
 
-      const normalizedId = rawId.toUpperCase();
-      if (normalizedId === "BOUTIQUE-SOLEIL") {
+    function identifyManualUser() {
+      try {
+        const normalizedId = manualUserIdInput.value.trim().toUpperCase();
+        if (!normalizedId) return;
+
         localStorage.setItem("myUserID", normalizedId);
         localStorage.setItem("app_user_id", normalizedId);
         if (window.callManager) window.callManager.myId = normalizedId;
         if (typeof window.disconnectWebSocket === "function") window.disconnectWebSocket();
         if (typeof window.connectWebSocket === "function") window.connectWebSocket();
-        if (typeof window.startAminaDesk === "function") window.startAminaDesk(normalizedId);
-        return;
-      }
 
-      localStorage.setItem("myUserID", rawId);
-      if (window.callManager) {
-        window.callManager.myId = rawId;
-        localStorage.setItem("app_user_id", rawId);
+      } catch (error) {
+        console.error("Identification manuelle impossible:", error);
       }
-      if (typeof window.disconnectWebSocket === "function") window.disconnectWebSocket();
-      if (typeof window.connectWebSocket === "function") window.connectWebSocket();
+    }
+
+    identifyUserButton.addEventListener("click", identifyManualUser);
+    manualUserIdInput.addEventListener("keydown", (event) => {
+      if (event.key === "Enter") {
+        event.preventDefault();
+        identifyManualUser();
+      }
     });
   </script>
 </body>

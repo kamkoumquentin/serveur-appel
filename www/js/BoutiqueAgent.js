@@ -23,7 +23,9 @@
       throw new Error("Connexion locale absente ou identifiant d'appel manquant.");
     }
 
-    const tokenResponse = await fetch(`${apiBaseUrl}/api/boutique-token`, {
+    audioContext = new (window.AudioContext || window.webkitAudioContext)();
+    const salutationPromise = preloadAudio("audio/boutique-salutation.wav");
+    const tokenResponsePromise = fetch(`${apiBaseUrl}/api/boutique-token`, {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
@@ -32,6 +34,7 @@
       },
       body: JSON.stringify({ callId, role: "agent" }),
     });
+    const tokenResponse = await tokenResponsePromise;
     if (!tokenResponse.ok) {
       const error = await tokenResponse.json().catch(() => ({}));
       throw new Error(error.error || `HTTP ${tokenResponse.status}`);
@@ -39,13 +42,16 @@
 
     const tokenData = await tokenResponse.json();
     livekit = new window.LiveKitManager();
-    room = await livekit.join({
-      url: tokenData.url,
-      token: tokenData.token,
-      video: false,
-      audio: false,
-    });
-    audioContext = new (window.AudioContext || window.webkitAudioContext)();
+    const [joinedRoom, salutationBuffer] = await Promise.all([
+      livekit.join({
+        url: tokenData.url,
+        token: tokenData.token,
+        video: false,
+        audio: false,
+      }),
+      salutationPromise,
+    ]);
+    room = joinedRoom;
 
     answerChannel = new BroadcastChannel(`boutique-${callId}`);
     answerChannel.onmessage = (event) => {
@@ -100,17 +106,15 @@
       status.textContent = "En attente de la question.";
       answerChannel.postMessage({ type: "salutation-ended", callId });
       startInactivityTimer();
-    }, responseGeneration);
+    }, responseGeneration, salutationBuffer);
   } catch (error) {
     await failCall(error);
   }
 
-  async function playAudio(file, onEnded, generation) {
+  async function playAudio(file, onEnded, generation, predecodedBuffer) {
     if (isAnswered || isFinished) return;
 
-    const response = await fetch(file);
-    if (!response.ok) throw new Error(`Lecture du fichier audio impossible (HTTP ${response.status})`);
-    const audioBuffer = await audioContext.decodeAudioData(await response.arrayBuffer());
+    const audioBuffer = predecodedBuffer || await decodeAudio(file);
     if (isAnswered || isFinished || (generation !== undefined && generation !== responseGeneration)) return;
 
     const source = audioContext.createBufferSource();
@@ -155,8 +159,18 @@
         ? "audio/boutique-adresse.wav"
         : response === "salutation"
           ? "audio/boutique-salutation.wav"
-          : "audio/boutique-repli-nouveau.wav";
+          : "audio/boutique-repli.wav";
     await playAudio(replyFile, startInactivityTimer, generation);
+  }
+
+  async function preloadAudio(file) {
+    return decodeAudio(file);
+  }
+
+  async function decodeAudio(file) {
+    const response = await fetch(file);
+    if (!response.ok) throw new Error(`Lecture du fichier audio impossible (HTTP ${response.status})`);
+    return audioContext.decodeAudioData(await response.arrayBuffer());
   }
 
   async function completePlayback(playback) {

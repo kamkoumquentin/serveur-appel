@@ -3576,7 +3576,6 @@ app.post("/api/boutique-notice", (req, res) => {
   const boutiqueId = getBoutiqueId(req.body?.boutiqueId);
   const callId = String(req.body?.callId || "");
   const state = String(req.body?.status || req.body?.state || "");
-  const callerId = String(req.body?.callerId || "").trim();
   if (!/^[a-z0-9-]{8,40}$/i.test(callId) || !["listening", "answering", "answered", "ended"].includes(state)) {
     return res.status(400).json({ error: "État d'appel boutique invalide" });
   }
@@ -3589,7 +3588,6 @@ app.post("/api/boutique-notice", (req, res) => {
       callId,
       state,
       status: state,
-      callerId: callerId || undefined,
       message: `Appel en cours pour la ${RESERVED_BOUTIQUES[boutiqueId]?.nom || boutiqueId}. Quelqu’un écoute le message. Tu n’es pas en ligne.`,
     };
   } else if (boutiqueNotice?.callId === callId) {
@@ -3600,7 +3598,6 @@ app.post("/api/boutique-notice", (req, res) => {
         callId,
         state,
         status: state,
-        callerId: callerId || boutiqueNotice?.callerId,
         message: state === "answered" ? "Amina est en ligne" : "Appel terminé",
       };
     }

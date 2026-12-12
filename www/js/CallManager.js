@@ -3413,13 +3413,13 @@ button, [role="button"] { cursor: pointer; }
     }
 
     const normalizedTargetId = targetId.trim().toUpperCase();
-    if (!video && this.reservedBoutiqueIds.has(normalizedTargetId) && typeof window.startBoutiqueCall === "function") {
+    const isReservedBoutique = !video && this.reservedBoutiqueIds.has(normalizedTargetId);
+    if (isReservedBoutique && typeof window.startBoutiqueCall === "function") {
       window.startBoutiqueCall(normalizedTargetId);
-      return;
     }
 
     this.cleanCallState();
-    this.targetUserId = targetId;
+    this.targetUserId = isReservedBoutique ? normalizedTargetId : targetId;
     this.isVideoCall = video;
 
     // Mode LiveKit pour les appels 1-à-1 (garde FCM + sonnerie intactes)
@@ -3490,6 +3490,12 @@ button, [role="button"] { cursor: pointer; }
     if (data.engine === "livekit" || this._oneToOneLiveKitPending) {
       this._oneToOneLiveKitPending = false;
       const roomName = data.roomName || this.incomingCallRoomName || this.currentCallId;
+      if (
+        window.__boutiqueCallActive &&
+        typeof window.stopBoutiqueForHumanTakeover === "function"
+      ) {
+        await window.stopBoutiqueForHumanTakeover();
+      }
       await this._joinOneToOneViaLiveKit(roomName, this.isVideoCall);
       return;
     }
@@ -3838,19 +3844,6 @@ button, [role="button"] { cursor: pointer; }
     this.incomingCallRoomName = data.roomName || data.callId;
     this.isVideoCall = data.isVideo === "true" || data.isVideo === true;
     if (data.notId) this.currentNotId = data.notId;
-
-    const autoAccept = window.__boutiqueAutoAccept;
-    const fromId = String(data.from || "").trim().toUpperCase();
-    if (
-      !this.isVideoCall &&
-      autoAccept &&
-      autoAccept.expiresAt > Date.now() &&
-      String(autoAccept.fromId || "").trim().toUpperCase() === fromId
-    ) {
-      delete window.__boutiqueAutoAccept;
-      this.acceptCall().catch((error) => console.error("Acceptation automatique boutique impossible:", error));
-      return;
-    }
 
     // ✅ FIX : afficher le nom de l'appelant dans toutes les interfaces
     this.setContactName(data.from);
@@ -9718,7 +9711,7 @@ window.disconnectWebSocket = () => {
   callManager.stopHeartbeat();
   clearTimeout(callManager.reconnectTimer);
 
-  const wsPlugin = window.CordovaWebsocketPlugin || cordova?.plugins?.CordovaWebsocketPlugin;
+  const wsPlugin = window.CordovaWebsocketPlugin || window.cordova?.plugins?.CordovaWebsocketPlugin;
 
   // Fallback pour le navigateur
   if (!window.cordova || !wsPlugin) {
