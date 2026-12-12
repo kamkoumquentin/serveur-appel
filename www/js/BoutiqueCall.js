@@ -27,6 +27,7 @@
   let callSeconds = 0;
   let screenHideTimer = null;
   let callCancelled = false;
+  let noticePollInterval = null;
 
   async function updateNotice(state, keepalive) {
     const response = await fetch(`${apiBaseUrl}/api/boutique-notice`, {
@@ -37,7 +38,12 @@
         "Authorization": `Bearer ${callManager.authToken}`,
         "X-User-Id": callManager.myId,
       },
-      body: JSON.stringify({ callId, status: state, boutiqueId: currentBoutiqueId }),
+      body: JSON.stringify({
+        callId,
+        status: state,
+        boutiqueId: currentBoutiqueId,
+        callerId: callManager.myId,
+      }),
     });
     if (!response.ok) throw new Error(`Impossible de mettre à jour l’avis boutique (HTTP ${response.status})`);
   }
@@ -69,6 +75,7 @@
       updateNotice("ended", true).catch((error) => console.error(error));
     }
     stopRecognition();
+    stopBoutiqueNoticePolling();
     if (answerChannel) answerChannel.close();
     closeAgentHost();
   });
@@ -91,20 +98,19 @@
         throw new Error("La reconnaissance vocale fr-FR est absente de ce navigateur.");
       }
 
-      openAgentHost();
-
       if (!window.callManager || !callManager.myId || !callManager.authToken) {
         throw new Error("Connectez-vous au serveur local avant l'appel boutique.");
       }
 
       callId = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
+      openAgentHost();
       answerChannel = new BroadcastChannel(`boutique-${callId}`);
       answerChannel.onmessage = (event) => {
         if (event.data?.callId !== callId) return;
         if (event.data.type === "salutation-ended") {
           showSpeakButton();
         } else if (event.data.type === "answer") {
-          showAminaOnline();
+          transitionToAminaOneToOne().catch((error) => console.error("Bascule vers Amina impossible:", error));
         }
       };
 
@@ -127,9 +133,11 @@
       await updateNotice("listening");
       if (callCancelled) return;
       noticeStarted = true;
+      startBoutiqueNoticePolling();
       livekit = new window.LiveKitManager({
         onTrackSubscribed: ({ track }) => {
           if (track.kind === "audio") {
+            startCallTimer();
             track.attach(remoteAudio);
             remoteAudio.muted = false;
             remoteAudio.volume = 1;
@@ -138,10 +146,7 @@
         },
         onParticipantJoined: ({ identity }) => {
           if (identity === `Amina-${callId}`) {
-            showAminaOnline();
-            livekit.toggleMute(false).catch((error) => {
-              console.error("Activation du micro de l'appelant impossible:", error);
-            });
+            transitionToAminaOneToOne().catch((error) => console.error("Bascule vers Amina impossible:", error));
           }
         },
         onParticipantLeft: ({ identity }) => {
@@ -159,12 +164,19 @@
         },
       });
       const activeLiveKit = livekit;
-      await activeLiveKit.join({
+      const joinPromise = activeLiveKit.join({
         url: tokenData.url,
         token: tokenData.token,
         video: false,
         audio: false,
       });
+      const agentUrl = `boutique-agent.html?callId=${encodeURIComponent(callId)}&boutiqueId=${encodeURIComponent(normalizedBoutiqueId)}`;
+      if (agentFrame) {
+        agentFrame.src = agentUrl;
+      } else {
+        agentWindow.location.href = agentUrl;
+      }
+      await joinPromise;
       if (callCancelled) {
         await activeLiveKit.leave().catch((error) => console.error("Déconnexion LiveKit annulée impossible:", error));
         livekit = null;
@@ -173,12 +185,6 @@
 
       contact.textContent = `Personne à contacter : ${boutique.agentHumain} — ${boutique.roleAgent}`;
       contact.hidden = false;
-      const agentUrl = `boutique-agent.html?callId=${encodeURIComponent(callId)}&boutiqueId=${encodeURIComponent(normalizedBoutiqueId)}`;
-      if (agentFrame) {
-        agentFrame.src = agentUrl;
-      } else {
-        agentWindow.location.href = agentUrl;
-      }
     } catch (error) {
       console.error("Appel boutique impossible:", error);
       contact.textContent = error.message;
@@ -246,6 +252,7 @@
 
   function hideBoutiqueControls() {
     stopCallTimer();
+    stopBoutiqueNoticePolling();
     interactiveZone.hidden = true;
     hangupButton.hidden = true;
     keypad.hidden = true;
@@ -253,6 +260,59 @@
     contact.hidden = true;
     button.disabled = false;
     hideBoutiqueScreen();
+  }
+
+  function startBoutiqueNoticePolling() {
+    stopBoutiqueNoticePolling();
+    noticePollInterval = window.setInterval(async () => {
+      try {
+        const response = await fetch(`${apiBaseUrl}/api/boutique-notice?boutiqueId=${encodeURIComponent(currentBoutiqueId)}`, {
+          cache: "no-store",
+        });
+        if (!response.ok) return;
+        const data = await response.json();
+        const notice = data.notice;
+        if (notice?.callId !== callId) return;
+        if (notice.status === "answered" || notice.state === "answered") {
+          await transitionToAminaOneToOne();
+        } else if (notice.status === "ended" || notice.state === "ended") {
+          await finishCall();
+        }
+      } catch (error) {
+        console.error("Lecture de l'avis boutique impossible:", error);
+      }
+    }, 300);
+  }
+
+  function stopBoutiqueNoticePolling() {
+    if (noticePollInterval !== null) {
+      window.clearInterval(noticePollInterval);
+      noticePollInterval = null;
+    }
+  }
+
+  async function transitionToAminaOneToOne() {
+    if (noticeEnded) return;
+    noticeEnded = true;
+    stopRecognition();
+    stopBoutiqueNoticePolling();
+    if (answerChannel) {
+      answerChannel.close();
+      answerChannel = null;
+    }
+    closeAgentHost();
+
+    const activeLiveKit = livekit;
+    livekit = null;
+    if (activeLiveKit) {
+      await activeLiveKit.leave().catch((error) => console.error("Déconnexion LiveKit boutique impossible:", error));
+    }
+
+    hideBoutiqueControls();
+    window.__boutiqueAutoAccept = {
+      fromId: currentBoutiqueId,
+      expiresAt: Date.now() + 15000,
+    };
   }
 
   function showBoutiqueScreen(boutique) {
@@ -270,7 +330,8 @@
     callScreen.hidden = false;
     callScreen.setAttribute("aria-hidden", "false");
     window.requestAnimationFrame(() => callScreen.classList.add("is-visible"));
-    startCallTimer();
+    callTimer.textContent = "Connexion...";
+    callTimer.dateTime = "PT0S";
   }
 
   function hideBoutiqueScreen() {
@@ -284,6 +345,7 @@
   }
 
   function startCallTimer() {
+    if (timerInterval !== null) return;
     stopCallTimer();
     callSeconds = 0;
     updateCallTimer();
@@ -322,6 +384,7 @@
     keypad.hidden = true;
     speakButton.hidden = true;
     screenBadge.textContent = "Amina est en ligne";
+    startCallTimer();
     contact.textContent = "Amina est en ligne";
     contact.hidden = false;
   }

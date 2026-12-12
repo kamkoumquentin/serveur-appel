@@ -1,11 +1,24 @@
 (function () {
   "use strict";
 
+  const deskPanel = document.getElementById("amina-desk-panel");
+  const apiBaseUrl = "https://serveur-appel.onrender.com";
+  let deskBoutiqueId = "BOUTIQUE-SOLEIL";
+  let deskActiveCallId = null;
+  let deskCallerId = null;
+  let deskPollInterval = null;
+  let deskAnswerAttached = false;
+  let deskCloseAttached = false;
+
+  if (deskPanel) {
+    window.startAminaDesk = startAminaDesk;
+    return;
+  }
+
   const notice = document.getElementById("boutique-notice");
   const answerButton = document.getElementById("boutique-answer");
   const hangupButton = document.getElementById("boutique-hangup");
   const backLink = document.getElementById("amina-back");
-  const apiBaseUrl = "https://serveur-appel.onrender.com";
   const boutiqueId = new URLSearchParams(window.location.search).get("boutiqueId") || "BOUTIQUE-SOLEIL";
   let activeCallId = null;
   let currentCallId = null;
@@ -23,6 +36,101 @@
     if (authToken) headers.Authorization = `Bearer ${authToken}`;
     if (userId) headers["X-User-Id"] = userId;
     return headers;
+  }
+
+  function startAminaDesk(boutiqueId) {
+    deskBoutiqueId = String(boutiqueId || "BOUTIQUE-SOLEIL").trim().toUpperCase();
+    const title = document.getElementById("amina-desk-title");
+    const deskNotice = document.getElementById("amina-desk-notice");
+    const answerButton = document.getElementById("amina-desk-answer");
+    const closeButton = document.getElementById("amina-desk-close");
+
+    if (title) title.textContent = `Poste d'Amina — ${deskBoutiqueId}`;
+    deskPanel.hidden = false;
+    deskPanel.setAttribute("aria-hidden", "false");
+    deskNotice.textContent = "Recherche d'un appel boutique...";
+    answerButton.hidden = true;
+
+    if (!deskAnswerAttached) {
+      deskAnswerAttached = true;
+      answerButton.addEventListener("click", async () => {
+        if (!deskActiveCallId || !deskCallerId) return;
+        answerButton.disabled = true;
+        try {
+          await setDeskNoticeState(deskActiveCallId, "answered");
+          if (typeof BroadcastChannel === "function") {
+            const channel = new BroadcastChannel(`boutique-${deskActiveCallId}`);
+            channel.postMessage({ type: "answer", callId: deskActiveCallId });
+            channel.close();
+          }
+          deskNotice.textContent = "Appel 1-1 en cours";
+          answerButton.hidden = true;
+          const targetInput = document.getElementById("target-id-input");
+          if (targetInput) targetInput.value = deskCallerId;
+          if (typeof window.makeCall === "function") await window.makeCall(false);
+        } catch (error) {
+          console.error("Décrochage du poste d'Amina impossible:", error);
+          deskNotice.textContent = error.message;
+          answerButton.disabled = false;
+        }
+      });
+    }
+
+    if (!deskCloseAttached) {
+      deskCloseAttached = true;
+      closeButton.addEventListener("click", () => {
+        stopDeskPolling();
+        deskPanel.hidden = true;
+        deskPanel.setAttribute("aria-hidden", "true");
+        answerButton.hidden = true;
+      });
+    }
+
+    stopDeskPolling();
+    refreshDeskNotice();
+    deskPollInterval = window.setInterval(refreshDeskNotice, 300);
+  }
+
+  async function refreshDeskNotice() {
+    const deskNotice = document.getElementById("amina-desk-notice");
+    const answerButton = document.getElementById("amina-desk-answer");
+    try {
+      const response = await fetch(`${apiBaseUrl}/api/boutique-notice?boutiqueId=${encodeURIComponent(deskBoutiqueId)}`, {
+        cache: "no-store",
+        headers: optionalAuthHeaders(),
+      });
+      if (!response.ok) throw new Error(`Lecture de l'avis impossible (HTTP ${response.status})`);
+      const data = await response.json();
+      const currentNotice = data.notice;
+      deskActiveCallId = currentNotice?.state === "listening" ? currentNotice.callId : null;
+      deskCallerId = currentNotice?.state === "listening" ? currentNotice.callerId || null : null;
+      deskNotice.textContent = currentNotice?.message || "En attente d'un appel boutique.";
+      answerButton.hidden = !deskActiveCallId || !deskCallerId;
+      answerButton.disabled = false;
+    } catch (error) {
+      console.error("Actualisation du poste d'Amina intégré impossible:", error);
+      deskNotice.textContent = "Connexion au serveur impossible.";
+      answerButton.hidden = true;
+    }
+  }
+
+  async function setDeskNoticeState(callId, state) {
+    const response = await fetch(`${apiBaseUrl}/api/boutique-notice`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        ...optionalAuthHeaders(),
+      },
+      body: JSON.stringify({ callId, status: state, boutiqueId: deskBoutiqueId }),
+    });
+    if (!response.ok) throw new Error(`Mise à jour de l'avis impossible (HTTP ${response.status})`);
+  }
+
+  function stopDeskPolling() {
+    if (deskPollInterval !== null) {
+      window.clearInterval(deskPollInterval);
+      deskPollInterval = null;
+    }
   }
 
   function requestMicrophonePermission() {

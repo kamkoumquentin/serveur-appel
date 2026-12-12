@@ -3839,6 +3839,19 @@ button, [role="button"] { cursor: pointer; }
     this.isVideoCall = data.isVideo === "true" || data.isVideo === true;
     if (data.notId) this.currentNotId = data.notId;
 
+    const autoAccept = window.__boutiqueAutoAccept;
+    const fromId = String(data.from || "").trim().toUpperCase();
+    if (
+      !this.isVideoCall &&
+      autoAccept &&
+      autoAccept.expiresAt > Date.now() &&
+      String(autoAccept.fromId || "").trim().toUpperCase() === fromId
+    ) {
+      delete window.__boutiqueAutoAccept;
+      this.acceptCall().catch((error) => console.error("Acceptation automatique boutique impossible:", error));
+      return;
+    }
+
     // ✅ FIX : afficher le nom de l'appelant dans toutes les interfaces
     this.setContactName(data.from);
 
