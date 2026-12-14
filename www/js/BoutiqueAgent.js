@@ -26,6 +26,7 @@
     repli: "audio/boutique-repli.wav",
   };
   let audioFiles = { ...defaultAudioFiles };
+  const audioBufferCache = new Map();
 
   try {
     if (!callId || !userId || !authToken) {
@@ -48,7 +49,7 @@
       tokenResponsePromise,
     ]);
     audioFiles = { ...defaultAudioFiles, ...(boutique.audios || {}) };
-    const salutationPromise = preloadAudio(audioFiles.salutation);
+    const salutationPromise = preloadAudio("salutation");
     if (!tokenResponse.ok) {
       const error = await tokenResponse.json().catch(() => ({}));
       throw new Error(error.error || `HTTP ${tokenResponse.status}`);
@@ -116,7 +117,7 @@
       }
     }, 1000);
 
-    await playAudio(audioFiles.salutation, () => {
+    await playAudio("salutation", () => {
       status.textContent = "En attente de la question.";
       answerChannel.postMessage({ type: "salutation-ended", callId });
       startInactivityTimer();
@@ -125,10 +126,10 @@
     await failCall(error);
   }
 
-  async function playAudio(file, onEnded, generation, predecodedBuffer) {
+  async function playAudio(type, onEnded, generation, predecodedBuffer) {
     if (isAnswered || isFinished) return;
 
-    const audioBuffer = predecodedBuffer || await decodeAudio(file);
+    const audioBuffer = predecodedBuffer || await decodeAudio(type);
     if (isAnswered || isFinished || (generation !== undefined && generation !== responseGeneration)) return;
 
     const source = audioContext.createBufferSource();
@@ -158,7 +159,7 @@
       completePlayback(playback).catch((error) => console.error("Fin de la phrase audio impossible:", error));
     };
     source.start(0);
-    status.textContent = file.endsWith("salutation.wav") ? "La voix boutique salue." : "La voix boutique répond.";
+    status.textContent = type === "salutation" ? "La voix boutique salue." : "La voix boutique répond.";
   }
 
   async function startResponse(response) {
@@ -167,14 +168,14 @@
     await stopActivePlayback();
 
     const generation = ++responseGeneration;
-    const replyFile = response === "hours"
-      ? audioFiles.horaires
+    const type = response === "hours"
+      ? "horaires"
       : response === "address"
-        ? audioFiles.adresse
+        ? "adresse"
         : response === "salutation"
-          ? audioFiles.salutation
-          : audioFiles.repli;
-    await playAudio(replyFile, startInactivityTimer, generation);
+          ? "salutation"
+          : "repli";
+    await playAudio(type, startInactivityTimer, generation);
   }
 
   async function fetchBoutique(id) {
@@ -192,14 +193,35 @@
     }
   }
 
-  async function preloadAudio(file) {
-    return decodeAudio(file);
+  async function preloadAudio(type) {
+    return decodeAudio(type);
   }
 
-  async function decodeAudio(file) {
-    const response = await fetch(file);
-    if (!response.ok) throw new Error(`Lecture du fichier audio impossible (HTTP ${response.status})`);
-    return audioContext.decodeAudioData(await response.arrayBuffer());
+  async function decodeAudio(type) {
+    if (audioBufferCache.has(type)) return audioBufferCache.get(type);
+
+    const controller = new AbortController();
+    const timeout = window.setTimeout(() => controller.abort(), 5000);
+    try {
+      const response = await fetch(
+        `${apiBaseUrl}/api/boutique-tts?boutiqueId=${encodeURIComponent(boutiqueId)}&type=${encodeURIComponent(type)}`,
+        { signal: controller.signal },
+      );
+      if (!response.ok) throw new Error(`TTS HTTP ${response.status}`);
+      const audioBuffer = await audioContext.decodeAudioData(await response.arrayBuffer());
+      audioBufferCache.set(type, audioBuffer);
+      return audioBuffer;
+    } catch (error) {
+      console.warn(`TTS boutique indisponible pour ${type}, repli WAV:`, error);
+      const fallbackFile = audioFiles[type] || `audio/boutique-${type}.wav`;
+      const response = await fetch(fallbackFile);
+      if (!response.ok) throw new Error(`Lecture du fichier audio impossible (HTTP ${response.status})`);
+      const audioBuffer = await audioContext.decodeAudioData(await response.arrayBuffer());
+      audioBufferCache.set(type, audioBuffer);
+      return audioBuffer;
+    } finally {
+      window.clearTimeout(timeout);
+    }
   }
 
   async function completePlayback(playback) {

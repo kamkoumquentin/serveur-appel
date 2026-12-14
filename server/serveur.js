@@ -5,6 +5,7 @@ const path = require("path");
 const fs = require("fs");
 const { WebSocketServer, WebSocket } = require("ws");
 const { AccessToken, WebhookReceiver } = require("livekit-server-sdk");
+const { MsEdgeTTS, OUTPUT_FORMAT } = require("msedge-tts");
 
 // Charger server/.env en local (Node 20.12+ / 22+), sans échouer en prod (Render)
 if (typeof process.loadEnvFile === "function") {
@@ -3544,6 +3545,67 @@ if (!RESERVED_BOUTIQUES["BOUTIQUE-SOLEIL"]) {
 
 app.get("/api/boutiques", (req, res) => {
   res.json(Object.values(RESERVED_BOUTIQUES));
+});
+
+const boutiqueTtsCache = new Map();
+
+async function generateBoutiqueTts(voice, text) {
+  const tts = new MsEdgeTTS({
+    connectionTimeoutMs: 7000,
+    synthesisTimeoutMs: 7000,
+  });
+  await tts.setMetadata(voice, OUTPUT_FORMAT.AUDIO_24KHZ_48KBITRATE_MONO_MP3);
+  const { audioStream } = tts.toStream(text);
+  const chunks = [];
+
+  return new Promise((resolve, reject) => {
+    audioStream.on("data", (chunk) => chunks.push(chunk));
+    audioStream.on("end", () => resolve(Buffer.concat(chunks)));
+    audioStream.on("error", reject);
+  });
+}
+
+app.get("/api/boutique-tts", async (req, res) => {
+  const boutiqueId = getBoutiqueId(req.query?.boutiqueId);
+  const type = String(req.query?.type || "");
+  const validTypes = ["salutation", "horaires", "adresse", "repli"];
+  if (!validTypes.includes(type)) {
+    return res.status(400).json({ error: "Type de texte boutique invalide" });
+  }
+
+  const boutique = RESERVED_BOUTIQUES[boutiqueId];
+  const text = boutique?.textes?.[type];
+  if (!boutique || !text) {
+    return res.status(404).json({ error: "Texte boutique introuvable" });
+  }
+
+  const voice = boutique.voix || "fr-FR-DeniseNeural";
+  const cacheKey = `${boutiqueId}:${type}:${voice}:${text}`;
+  let generation = boutiqueTtsCache.get(cacheKey);
+  if (!generation) {
+    generation = Promise.race([
+      generateBoutiqueTts(voice, text),
+      new Promise((_, reject) => {
+        setTimeout(() => reject(new Error("Délai TTS dépassé")), 7000);
+      }),
+    ]);
+    boutiqueTtsCache.set(cacheKey, generation);
+    generation.catch(() => {
+      if (boutiqueTtsCache.get(cacheKey) === generation) boutiqueTtsCache.delete(cacheKey);
+    });
+  }
+
+  try {
+    const buffer = await generation;
+    res.set({
+      "Content-Type": "audio/mpeg",
+      "Cache-Control": "public, max-age=3600",
+    });
+    return res.send(buffer);
+  } catch (error) {
+    console.error("Génération TTS boutique impossible:", error);
+    return res.status(503).json({ error: "Synthèse vocale temporairement indisponible" });
+  }
 });
 
 app.post("/api/boutique-token", async (req, res) => {
