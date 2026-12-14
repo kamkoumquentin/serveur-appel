@@ -3,7 +3,9 @@
 
   const status = document.getElementById("boutique-agent-status");
   const callId = new URLSearchParams(window.location.search).get("callId");
-  const boutiqueId = new URLSearchParams(window.location.search).get("boutiqueId") || "BOUTIQUE-SOLEIL";
+  const boutiqueId = (new URLSearchParams(window.location.search).get("boutiqueId") || "BOUTIQUE-SOLEIL")
+    .trim()
+    .toUpperCase();
   const userId = localStorage.getItem("myUserID");
   const authToken = localStorage.getItem("app_auth_token");
   const apiBaseUrl = "https://serveur-appel.onrender.com";
@@ -17,6 +19,13 @@
   let responseGeneration = 0;
   let isAnswered = false;
   let isFinished = false;
+  const defaultAudioFiles = {
+    salutation: "audio/boutique-salutation.wav",
+    horaires: "audio/boutique-horaires.wav",
+    adresse: "audio/boutique-adresse.wav",
+    repli: "audio/boutique-repli.wav",
+  };
+  let audioFiles = { ...defaultAudioFiles };
 
   try {
     if (!callId || !userId || !authToken) {
@@ -24,7 +33,7 @@
     }
 
     audioContext = new (window.AudioContext || window.webkitAudioContext)();
-    const salutationPromise = preloadAudio("audio/boutique-salutation.wav");
+    const boutiquePromise = fetchBoutique(boutiqueId);
     const tokenResponsePromise = fetch(`${apiBaseUrl}/api/boutique-token`, {
       method: "POST",
       headers: {
@@ -34,7 +43,12 @@
       },
       body: JSON.stringify({ callId, role: "agent" }),
     });
-    const tokenResponse = await tokenResponsePromise;
+    const [boutique, tokenResponse] = await Promise.all([
+      boutiquePromise,
+      tokenResponsePromise,
+    ]);
+    audioFiles = { ...defaultAudioFiles, ...(boutique.audios || {}) };
+    const salutationPromise = preloadAudio(audioFiles.salutation);
     if (!tokenResponse.ok) {
       const error = await tokenResponse.json().catch(() => ({}));
       throw new Error(error.error || `HTTP ${tokenResponse.status}`);
@@ -76,7 +90,7 @@
 
     noticePoll = window.setInterval(async () => {
       try {
-        const response = await fetch(`${apiBaseUrl}/api/boutique-notice?boutiqueId=${encodeURIComponent(boutiqueId)}`, {
+        const response = await fetch(`${apiBaseUrl}/api/boutique-notice?callId=${encodeURIComponent(callId)}`, {
           cache: "no-store",
           headers: {
             "Authorization": `Bearer ${authToken}`,
@@ -102,7 +116,7 @@
       }
     }, 1000);
 
-    await playAudio("audio/boutique-salutation.wav", () => {
+    await playAudio(audioFiles.salutation, () => {
       status.textContent = "En attente de la question.";
       answerChannel.postMessage({ type: "salutation-ended", callId });
       startInactivityTimer();
@@ -154,13 +168,28 @@
 
     const generation = ++responseGeneration;
     const replyFile = response === "hours"
-      ? "audio/boutique-horaires.wav"
+      ? audioFiles.horaires
       : response === "address"
-        ? "audio/boutique-adresse.wav"
+        ? audioFiles.adresse
         : response === "salutation"
-          ? "audio/boutique-salutation.wav"
-          : "audio/boutique-repli.wav";
+          ? audioFiles.salutation
+          : audioFiles.repli;
     await playAudio(replyFile, startInactivityTimer, generation);
+  }
+
+  async function fetchBoutique(id) {
+    try {
+      const response = await fetch(`${apiBaseUrl}/api/boutiques`, { cache: "no-store" });
+      if (!response.ok) throw new Error(`Catalogue boutiques impossible (HTTP ${response.status})`);
+      const catalog = await response.json();
+      const boutiques = Array.isArray(catalog) ? catalog : Object.values(catalog);
+      return boutiques.find((boutique) =>
+        String(boutique?.id || "").trim().toUpperCase() === id
+      ) || {};
+    } catch (error) {
+      console.warn("Chargement de la fiche boutique impossible:", error);
+      return {};
+    }
   }
 
   async function preloadAudio(file) {

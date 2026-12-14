@@ -47,6 +47,21 @@
     if (!response.ok) throw new Error(`Impossible de mettre à jour l’avis boutique (HTTP ${response.status})`);
   }
 
+  async function fetchBoutique(boutiqueId) {
+    try {
+      const response = await fetch(`${apiBaseUrl}/api/boutiques`, { cache: "no-store" });
+      if (!response.ok) throw new Error(`Catalogue boutiques impossible (HTTP ${response.status})`);
+      const catalog = await response.json();
+      const boutiques = Array.isArray(catalog) ? catalog : Object.values(catalog);
+      return boutiques.find((boutique) =>
+        String(boutique?.id || "").trim().toUpperCase() === boutiqueId
+      ) || window.BOUTIQUES?.soleil || {};
+    } catch (error) {
+      console.warn("Chargement de la fiche boutique impossible:", error);
+      return window.BOUTIQUES?.soleil || {};
+    }
+  }
+
   async function finishCall() {
     if (!livekit) {
       hideBoutiqueControls();
@@ -89,11 +104,11 @@
     noticeEnded = false;
     aminaAnswered = false;
     callCancelled = false;
-    const boutique = window.BOUTIQUES?.soleil || {};
-    showBoutiqueScreen(boutique);
-    hangupButton.hidden = false;
 
     try {
+      const boutique = await fetchBoutique(normalizedBoutiqueId);
+      showBoutiqueScreen(boutique);
+      hangupButton.hidden = false;
       if (!(window.SpeechRecognition || window.webkitSpeechRecognition)) {
         throw new Error("La reconnaissance vocale fr-FR est absente de ce navigateur.");
       }
@@ -268,7 +283,7 @@
     stopBoutiqueNoticePolling();
     noticePollInterval = window.setInterval(async () => {
       try {
-        const response = await fetch(`${apiBaseUrl}/api/boutique-notice?boutiqueId=${encodeURIComponent(currentBoutiqueId)}`, {
+        const response = await fetch(`${apiBaseUrl}/api/boutique-notice?callId=${encodeURIComponent(callId)}`, {
           cache: "no-store",
         });
         if (!response.ok) return;

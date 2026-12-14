@@ -2,6 +2,7 @@ const express = require("express");
 const http = require("http");
 const crypto = require("crypto");
 const path = require("path");
+const fs = require("fs");
 const { WebSocketServer, WebSocket } = require("ws");
 const { AccessToken, WebhookReceiver } = require("livekit-server-sdk");
 
@@ -3508,21 +3509,41 @@ app.post("/api/livekit-token", requireAuth, async (req, res) => {
   }
 });
 
-const RESERVED_BOUTIQUES = {
-  "BOUTIQUE-SOLEIL": {
-    id: "BOUTIQUE-SOLEIL",
-    nom: "Boutique Soleil",
-    agentHumain: "Amina",
-    roleAgent: "commandes",
-    audioSalutation: "audio/boutique-salutation.wav",
-    audioHoraires: "audio/boutique-horaires.wav",
-    audioAdresse: "audio/boutique-adresse.wav",
-    audioRepli: "audio/boutique-repli.wav",
+const FALLBACK_BOUTIQUE = {
+  id: "BOUTIQUE-SOLEIL",
+  nom: "Boutique Soleil",
+  agentHumain: "Amina",
+  roleAgent: "Responsable",
+  textes: {
+    salutation: "Bonjour, vous appelez la boutique Soleil.",
+    horaires: "Nous sommes ouverts du lundi au samedi, de 8 h à 18 h.",
+    adresse: "Nous sommes situés au marché central.",
+    repli: "Je peux uniquement vous renseigner sur les horaires d'ouverture et l'adresse de la boutique.",
+  },
+  audios: {
+    salutation: "audio/boutique-salutation.wav",
+    horaires: "audio/boutique-horaires.wav",
+    adresse: "audio/boutique-adresse.wav",
+    repli: "audio/boutique-repli.wav",
   },
 };
+const RESERVED_BOUTIQUES = {};
+
+try {
+  const catalog = JSON.parse(fs.readFileSync(path.join(__dirname, "boutiques.json"), "utf8"));
+  for (const boutique of catalog) {
+    if (boutique?.id) RESERVED_BOUTIQUES[String(boutique.id).trim().toUpperCase()] = boutique;
+  }
+} catch (error) {
+  console.error("Chargement du catalogue boutiques impossible:", error);
+}
+
+if (!RESERVED_BOUTIQUES["BOUTIQUE-SOLEIL"]) {
+  RESERVED_BOUTIQUES["BOUTIQUE-SOLEIL"] = FALLBACK_BOUTIQUE;
+}
 
 app.get("/api/boutiques", (req, res) => {
-  res.json(RESERVED_BOUTIQUES);
+  res.json(Object.values(RESERVED_BOUTIQUES));
 });
 
 app.post("/api/boutique-token", async (req, res) => {
@@ -3557,18 +3578,15 @@ app.post("/api/boutique-token", async (req, res) => {
   }
 });
 
-const boutiqueNotices = new Map([
-  ["BOUTIQUE-SOLEIL", null],
-]);
+const boutiqueNotices = new Map();
 
 function getBoutiqueId(value) {
   return String(value || "BOUTIQUE-SOLEIL").trim().toUpperCase();
 }
 
 app.get("/api/boutique-notice", (req, res) => {
-  const boutiqueId = getBoutiqueId(req.query?.boutiqueId);
-  if (!boutiqueNotices.has(boutiqueId)) boutiqueNotices.set(boutiqueId, null);
-  const boutiqueNotice = boutiqueNotices.get(boutiqueId);
+  const callId = String(req.query?.callId || "").trim();
+  const boutiqueNotice = boutiqueNotices.get(callId) || null;
   res.json({ notice: boutiqueNotice });
 });
 
@@ -3580,14 +3598,14 @@ app.post("/api/boutique-notice", (req, res) => {
     return res.status(400).json({ error: "État d'appel boutique invalide" });
   }
 
-  if (!boutiqueNotices.has(boutiqueId)) boutiqueNotices.set(boutiqueId, null);
-  let boutiqueNotice = boutiqueNotices.get(boutiqueId);
+  let boutiqueNotice = boutiqueNotices.get(callId) || null;
 
   if (state === "listening") {
     boutiqueNotice = {
       callId,
       state,
       status: state,
+      boutiqueId,
       message: `Appel en cours pour la ${RESERVED_BOUTIQUES[boutiqueId]?.nom || boutiqueId}. Quelqu’un écoute le message. Tu n’es pas en ligne.`,
     };
   } else if (boutiqueNotice?.callId === callId) {
@@ -3598,12 +3616,13 @@ app.post("/api/boutique-notice", (req, res) => {
         callId,
         state,
         status: state,
+        boutiqueId,
         message: state === "answered" ? "Amina est en ligne" : "Appel terminé",
       };
     }
   }
 
-  boutiqueNotices.set(boutiqueId, boutiqueNotice);
+  boutiqueNotices.set(callId, boutiqueNotice);
   return res.json({ notice: boutiqueNotice });
 });
 

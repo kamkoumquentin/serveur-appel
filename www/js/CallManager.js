@@ -1873,7 +1873,10 @@ button, [role="button"] { cursor: pointer; }
     fetch(`${CallManager.HTTP_SERVER_URL}/api/boutiques`, { cache: "no-store" })
       .then((response) => response.ok ? response.json() : {})
       .then((boutiques) => {
-        Object.keys(boutiques).forEach((id) => this.reservedBoutiqueIds.add(id.toUpperCase()));
+        const catalog = Array.isArray(boutiques) ? boutiques : Object.values(boutiques);
+        catalog.forEach((boutique) => {
+          if (boutique?.id) this.reservedBoutiqueIds.add(String(boutique.id).trim().toUpperCase());
+        });
       })
       .catch((error) => console.warn("Chargement des boutiques réservées impossible:", error));
     this.targetUserId = null;
