@@ -1869,13 +1869,25 @@ button, [role="button"] { cursor: pointer; }
   constructor() {
     this.myId = null;
     this.authToken = null; // Token d'authentification pour register-user
+    this.personalId = null;
+    this.activeUserId = null;
+    this.activeDisplayName = null;
+    this.pendingBoutique = null;
+    this.pendingIdentityReason = null;
+    this.boutiqueNames = new Map();
     this.reservedBoutiqueIds = new Set(["BOUTIQUE-SOLEIL"]);
     fetch(`${CallManager.HTTP_SERVER_URL}/api/boutiques`, { cache: "no-store" })
       .then((response) => response.ok ? response.json() : {})
       .then((boutiques) => {
         const catalog = Array.isArray(boutiques) ? boutiques : Object.values(boutiques);
         catalog.forEach((boutique) => {
-          if (boutique?.id) this.reservedBoutiqueIds.add(String(boutique.id).trim().toUpperCase());
+          if (!boutique?.id) return;
+          const boutiqueId = String(boutique.id).trim().toUpperCase();
+          this.reservedBoutiqueIds.add(boutiqueId);
+          this.boutiqueNames.set(
+            boutiqueId,
+            String(boutique.nom || boutiqueId).trim() || boutiqueId,
+          );
         });
       })
       .catch((error) => console.warn("Chargement des boutiques réservées impossible:", error));
@@ -2158,11 +2170,10 @@ button, [role="button"] { cursor: pointer; }
       // Identifiant local + push (comme index1.js). Sur certaines builds Cordova
       // l'ID / le token peuvent être fournis par le native — on initialise quand même
       // si myId n'est pas déjà défini.
-      if (!this.myId) this.initializeUserId();
+      if (!this.myId || this.isBoutiqueId(this.myId)) this.initializeUserId();
       this.initPushNotifications();
 
-      const idElement = document.getElementById("my-id-display");
-      if (idElement) idElement.innerText = this.myId;
+      this.updateIdentityDisplays(this.myId);
 
       await this.connectWebSocket();
 
@@ -2467,18 +2478,161 @@ button, [role="button"] { cursor: pointer; }
     ]);
   };
 
+  isBoutiqueId = (value) => {
+    const normalized = String(value || "").trim().toUpperCase();
+    if (!normalized) return false;
+    return this.reservedBoutiqueIds.has(normalized) || normalized.startsWith("BOUTIQUE-");
+  };
+
+  generatePersonalId = () => {
+    return "ID-" + Math.floor(100000 + Math.random() * 900000);
+  };
+
+  updateIdentityDisplays = (userId) => {
+    const value = String(userId || "").trim();
+    if (!value) return;
+    ["my-id-display", "my-id", "my-user-id"].forEach((id) => {
+      const element = document.getElementById(id);
+      if (element) element.textContent = value;
+    });
+    document.querySelectorAll("[data-user-id-display]").forEach((element) => {
+      element.textContent = value;
+    });
+  };
+
   initializeUserId = () => {
-    this.myId = localStorage.getItem("app_user_id");
-    if (!this.myId) {
-      this.myId = "ID-" + Math.floor(100000 + Math.random() * 900000);
-      localStorage.setItem("app_user_id", this.myId);
+    const storedPersonal = localStorage.getItem("app_personal_user_id");
+    const storedApp = localStorage.getItem("app_user_id");
+    const storedMy = localStorage.getItem("myUserID");
+    const hadBoutiquePersisted = [storedApp, storedMy].some((value) =>
+      this.isBoutiqueId(value),
+    );
+
+    let personalId = "";
+    for (const candidate of [storedPersonal, storedApp, storedMy]) {
+      const value = String(candidate || "").trim();
+      if (value && !this.isBoutiqueId(value)) {
+        personalId = value;
+        break;
+      }
     }
-    
-    // Charger le token d'authentification existant
-    this.authToken = localStorage.getItem("app_auth_token");
-    
+    if (!personalId) personalId = this.generatePersonalId();
+
+    this.personalId = personalId;
+    this.activeUserId = personalId;
+    this.myId = personalId;
+    this.activeDisplayName = personalId;
+    this.pendingBoutique = null;
+    this.pendingIdentityReason = null;
+
+    // L'ID boutique ne doit jamais être persistant : on ne garde que l'ID personnel.
+    localStorage.setItem("app_personal_user_id", personalId);
+    localStorage.setItem("app_user_id", personalId);
+    localStorage.setItem("myUserID", personalId);
+
+    const storedHolderName = String(localStorage.getItem("myHoldername") || "").trim();
+    if (!storedHolderName || this.isBoutiqueId(storedHolderName)) {
+      localStorage.setItem("myHoldername", personalId);
+    }
+
+    if (hadBoutiquePersisted) {
+      localStorage.removeItem("app_auth_token");
+      this.authToken = null;
+      console.warn("Ancien ID boutique ignoré au démarrage : retour à l'ID personnel", personalId);
+    } else {
+      this.authToken = localStorage.getItem("app_auth_token");
+    }
+
     console.log("👤 Mon ID local :", this.myId);
     console.log("🔐 Token d'authentification :", this.authToken ? "existant" : "aucun");
+  };
+
+  setActiveUserId = (userId, options = {}) => {
+    const normalized = String(userId || "").trim().toUpperCase();
+    if (!normalized) return null;
+
+    this.activeUserId = normalized;
+    this.myId = normalized;
+    this.pendingBoutique = {
+      id: normalized,
+      nom: String(options.nom || this.boutiqueNames.get(normalized) || normalized).trim() || normalized,
+    };
+    this.activeDisplayName = this.pendingBoutique.nom;
+    this.pendingIdentityReason = options.reason || "boutique-login";
+
+    // Session boutique en mémoire uniquement : aucun ID boutique persisté.
+    // Le token personnel éventuellement stocké est conservé pour les pages
+    // auxiliaires, mais il n'est pas envoyé pour l'inscription boutique.
+    this.authToken = null;
+
+    return normalized;
+  };
+
+  usePersonalIdentity = (options = {}) => {
+    if (!this.personalId || this.isBoutiqueId(this.personalId)) {
+      this.personalId = this.generatePersonalId();
+    }
+
+    this.activeUserId = this.personalId;
+    this.myId = this.personalId;
+    this.activeDisplayName = this.personalId;
+    this.pendingBoutique = null;
+    this.pendingIdentityReason = options.reason || "boutique-logout";
+
+    localStorage.setItem("app_personal_user_id", this.personalId);
+    localStorage.setItem("app_user_id", this.personalId);
+    localStorage.setItem("myUserID", this.personalId);
+
+    this.authToken = localStorage.getItem("app_auth_token") || null;
+    return this.personalId;
+  };
+
+  handleRegisteredIdentity = (data) => {
+    const serverUserId = String(
+      data && data.userId || this.activeUserId || this.myId || "",
+    ).trim();
+    if (!serverUserId) return;
+
+    const isBoutique = this.isBoutiqueId(serverUserId);
+    const reason = this.pendingIdentityReason || null;
+    this.pendingIdentityReason = null;
+    this.activeUserId = serverUserId;
+    this.myId = serverUserId;
+
+    if (isBoutique) {
+      const boutiqueNom =
+        (this.pendingBoutique && this.pendingBoutique.id === serverUserId && this.pendingBoutique.nom) ||
+        this.boutiqueNames.get(serverUserId) ||
+        serverUserId;
+      this.pendingBoutique = { id: serverUserId, nom: boutiqueNom };
+      this.activeDisplayName = boutiqueNom;
+    } else {
+      this.pendingBoutique = null;
+      this.personalId = serverUserId;
+      this.activeDisplayName = serverUserId;
+      localStorage.setItem("app_personal_user_id", serverUserId);
+      localStorage.setItem("app_user_id", serverUserId);
+      localStorage.setItem("myUserID", serverUserId);
+    }
+
+    this.updateIdentityDisplays(serverUserId);
+
+    const detail = {
+      userId: serverUserId,
+      personalId: this.personalId,
+      isBoutique,
+      boutiqueId: isBoutique ? serverUserId : null,
+      boutiqueNom: isBoutique ? this.activeDisplayName : null,
+      reason,
+    };
+
+    try {
+      window.dispatchEvent(new CustomEvent("callmanager:registered", { detail }));
+    } catch (_) {
+      const event = document.createEvent("CustomEvent");
+      event.initCustomEvent("callmanager:registered", false, false, detail);
+      window.dispatchEvent(event);
+    }
   };
 
   /* =========================================================
@@ -2909,8 +3063,8 @@ button, [role="button"] { cursor: pointer; }
   // ---
   sendRegistration = () => {
     let sessionKey = window.localStorage.getItem("mySessionKey");
-    let userId = window.localStorage.getItem("myUserID");
-    let holderName = window.localStorage.getItem("myHoldername");
+    let userId = String(this.activeUserId || this.myId || "").trim();
+    let holderName = String(this.activeDisplayName || window.localStorage.getItem("myHoldername") || "").trim();
 
     if (!sessionKey) {
       sessionKey =
@@ -2918,11 +3072,19 @@ button, [role="button"] { cursor: pointer; }
       window.localStorage.setItem("mySessionKey", sessionKey);
     }
     if (!userId) {
-      userId = this.myId;
+      const storedUserId = window.localStorage.getItem("myUserID");
+      userId = storedUserId && !this.isBoutiqueId(storedUserId)
+        ? storedUserId
+        : this.personalId || this.generatePersonalId();
+    }
+    if (!this.isBoutiqueId(userId)) {
+      // L'ID personnel reste le seul ID persisté ; l'ID boutique vit en mémoire.
       window.localStorage.setItem("myUserID", userId);
     }
     if (!holderName) {
-      holderName = this.myId;
+      holderName = userId;
+    }
+    if (!this.isBoutiqueId(userId)) {
       window.localStorage.setItem("myHoldername", holderName);
     }
 
@@ -3018,7 +3180,10 @@ button, [role="button"] { cursor: pointer; }
     // Stocker le token d'authentification reçu du serveur
     if (data.authToken) {
       this.authToken = data.authToken;
-      localStorage.setItem("app_auth_token", data.authToken);
+      if (!this.isBoutiqueId(data.userId || this.activeUserId)) {
+        // Seul le token de la session personnelle est persisté.
+        localStorage.setItem("app_auth_token", data.authToken);
+      }
       console.log("🔐 Token d'authentification stocké");
     }
 
@@ -3028,7 +3193,11 @@ button, [role="button"] { cursor: pointer; }
     this.wsReadyState = WebSocket.OPEN;
     this.updateStatus("En ligne");
     console.log("✅ Inscription acceptée :", data);
-    
+
+    // Mettre à jour l'ID affiché et notifier l'interface uniquement après
+    // la confirmation réelle du serveur.
+    this.handleRegisteredIdentity(data);
+
     // Demander les iceServers TURN sécurisés au serveur
     this.requestIceServers();
     
@@ -3072,6 +3241,11 @@ button, [role="button"] { cursor: pointer; }
       case "registration-error":
         console.error("❌ Erreur d'inscription :", data.reason);
         this.showCallToast("Erreur d'inscription: " + data.reason);
+        try {
+          window.dispatchEvent(new CustomEvent("callmanager:registration-error", {
+            detail: { reason: data.reason || "Inscription refusée" },
+          }));
+        } catch (_) {}
         // Auto-réparation : si le serveur refuse à cause du token (périmé,
         // inconnu, après redéploiement du serveur...), on efface le token
         // local et on retente UNE seule inscription. Le serveur, de son
@@ -3490,6 +3664,17 @@ button, [role="button"] { cursor: pointer; }
   };
 
   handleCallAnswered = async (data) => {
+    if (
+      typeof window.isBoutiqueClosingUnavailable === "function" &&
+      window.isBoutiqueClosingUnavailable()
+    ) {
+      console.warn(
+        "⚠️ call-answered ignoré : fermeture boutique (correspondant indisponible) en cours",
+      );
+      this._oneToOneLiveKitPending = false;
+      return;
+    }
+
     if (data.engine === "livekit" || this._oneToOneLiveKitPending) {
       this._oneToOneLiveKitPending = false;
       const roomName = data.roomName || this.incomingCallRoomName || this.currentCallId;
@@ -9715,9 +9900,10 @@ window.disconnectWebSocket = () => {
   clearTimeout(callManager.reconnectTimer);
 
   const wsPlugin = window.CordovaWebsocketPlugin || window.cordova?.plugins?.CordovaWebsocketPlugin;
+  const hasCordova = typeof cordova !== "undefined" && !!cordova;
 
   // Fallback pour le navigateur
-  if (!window.cordova || !wsPlugin) {
+  if (!hasCordova || !wsPlugin) {
     if (callManager.ws) {
       callManager.ws.close();
       callManager.ws = null;

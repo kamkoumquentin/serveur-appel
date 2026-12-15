@@ -15,10 +15,10 @@
   let answerChannel = null;
   let noticePoll = null;
   let activePlayback = null;
-  let inactivityTimer = null;
   let responseGeneration = 0;
   let isAnswered = false;
   let isFinished = false;
+  let unavailableNotified = false;
   const defaultAudioFiles = {
     salutation: "audio/boutique-salutation.wav",
     horaires: "audio/boutique-horaires.wav",
@@ -73,12 +73,16 @@
       if (event.data?.callId !== callId) return;
       if (event.data.type === "answer") {
         isAnswered = true;
-        stopInactivityTimer();
         stopNoticePolling();
         stopActivePlayback().catch((error) => console.error("Arrêt de la voix impossible:", error));
         status.textContent = "Amina décroche…";
       } else if (event.data.type === "hangup") {
         finishCall().catch(failCall);
+      } else if (event.data.type === "play-unavailable") {
+        playUnavailable().catch((error) => {
+          console.error("Lecture du message d'indisponibilité impossible:", error);
+          notifyUnavailableEnded();
+        });
       } else if (
         event.data.type === "question-result" &&
         !isAnswered &&
@@ -105,7 +109,6 @@
         const noticeStatus = data.notice.status || data.notice.state;
         if (noticeStatus === "answering" || noticeStatus === "answered") {
           isAnswered = true;
-          stopInactivityTimer();
           stopNoticePolling();
           await stopActivePlayback();
           status.textContent = noticeStatus === "answered" ? "Amina est en ligne" : "Amina décroche…";
@@ -120,17 +123,17 @@
     await playAudio("salutation", () => {
       status.textContent = "En attente de la question.";
       answerChannel.postMessage({ type: "salutation-ended", callId });
-      startInactivityTimer();
     }, responseGeneration, salutationBuffer);
   } catch (error) {
     await failCall(error);
   }
 
-  async function playAudio(type, onEnded, generation, predecodedBuffer) {
-    if (isAnswered || isFinished) return;
+  async function playAudio(type, onEnded, generation, predecodedBuffer, options = {}) {
+    const force = Boolean(options.force);
+    if ((isAnswered && !force) || isFinished) return;
 
     const audioBuffer = predecodedBuffer || await decodeAudio(type);
-    if (isAnswered || isFinished || (generation !== undefined && generation !== responseGeneration)) return;
+    if ((isAnswered && !force) || isFinished || (generation !== undefined && generation !== responseGeneration)) return;
 
     const source = audioContext.createBufferSource();
     const destination = audioContext.createMediaStreamDestination();
@@ -142,6 +145,7 @@
       destination,
       track: destination.stream.getAudioTracks()[0],
       onEnded,
+      force,
     };
     activePlayback = playback;
 
@@ -150,7 +154,7 @@
       name: "boutique-soleil",
       source: Track.Source.Microphone,
     });
-    if (activePlayback !== playback || isAnswered || isFinished) {
+    if (activePlayback !== playback || (!force && isAnswered) || isFinished) {
       await stopPlayback(playback);
       return;
     }
@@ -164,7 +168,6 @@
 
   async function startResponse(response) {
     if (isAnswered || isFinished) return;
-    stopInactivityTimer();
     await stopActivePlayback();
 
     const generation = ++responseGeneration;
@@ -175,7 +178,51 @@
         : response === "salutation"
           ? "salutation"
           : "repli";
-    await playAudio(type, startInactivityTimer, generation);
+    await playAudio(type, notifyResponseEnded, generation);
+  }
+
+  function notifyResponseEnded() {
+    if (!answerChannel) return;
+    try {
+      answerChannel.postMessage({ type: "response-ended", callId });
+    } catch (_) {}
+  }
+
+  function notifyUnavailableEnded() {
+    if (unavailableNotified) return;
+    unavailableNotified = true;
+    if (!answerChannel) return;
+    try {
+      answerChannel.postMessage({ type: "unavailable-ended", callId });
+    } catch (_) {}
+  }
+
+  async function playUnavailable() {
+    if (isFinished) return;
+    unavailableNotified = false;
+    isAnswered = true;
+    stopNoticePolling();
+    await stopActivePlayback();
+
+    const generation = ++responseGeneration;
+    let audioBuffer = null;
+    try {
+      audioBuffer = await decodeAudio("indisponible");
+    } catch (error) {
+      // TTS 503 + WAV de repli absent : on ne bloque pas la clôture.
+      console.warn("Aucune voix disponible pour le message d'indisponibilité:", error);
+      notifyUnavailableEnded();
+      return;
+    }
+
+    if (isFinished || !audioBuffer) {
+      notifyUnavailableEnded();
+      return;
+    }
+
+    await playAudio("indisponible", notifyUnavailableEnded, generation, audioBuffer, {
+      force: true,
+    });
   }
 
   async function fetchBoutique(id) {
@@ -228,7 +275,11 @@
     if (activePlayback !== playback) return;
     activePlayback = null;
     await releasePlayback(playback, true);
-    if (!isAnswered && !isFinished && typeof playback.onEnded === "function") {
+    if (
+      !isFinished &&
+      typeof playback.onEnded === "function" &&
+      (playback.force || !isAnswered)
+    ) {
       await playback.onEnded();
     }
   }
@@ -258,44 +309,9 @@
     playback.destination.stream.getTracks().forEach((track) => track.stop());
   }
 
-  function startInactivityTimer() {
-    stopInactivityTimer();
-    inactivityTimer = window.setTimeout(async () => {
-      inactivityTimer = null;
-      if (isAnswered || isFinished) return;
-      try {
-        await updateNoticeEnded();
-        await finishCall();
-      } catch (error) {
-        await failCall(error);
-      }
-    }, 60000);
-  }
-
-  function stopInactivityTimer() {
-    if (inactivityTimer !== null) {
-      window.clearTimeout(inactivityTimer);
-      inactivityTimer = null;
-    }
-  }
-
-  async function updateNoticeEnded() {
-    const response = await fetch(`${apiBaseUrl}/api/boutique-notice`, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        "Authorization": `Bearer ${authToken}`,
-        "X-User-Id": userId,
-      },
-      body: JSON.stringify({ callId, status: "ended", boutiqueId }),
-    });
-    if (!response.ok) throw new Error(`Fin de l’avis boutique refusée (HTTP ${response.status})`);
-  }
-
   async function finishCall() {
     if (isFinished) return;
     isFinished = true;
-    stopInactivityTimer();
     stopNoticePolling();
     if (answerChannel) {
       answerChannel.close();
@@ -311,7 +327,6 @@
   async function failCall(error) {
     console.error("Voix boutique impossible:", error);
     status.textContent = error.message;
-    stopInactivityTimer();
     if (callId && userId && authToken) {
       await fetch(`${apiBaseUrl}/api/boutique-notice`, {
         method: "POST",

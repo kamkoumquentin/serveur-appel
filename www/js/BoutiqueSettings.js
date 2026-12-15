@@ -5,12 +5,13 @@
 (function () {
   "use strict";
 
-  const TEXT_KEYS = ["salutation", "horaires", "adresse", "repli"];
+  const TEXT_KEYS = ["salutation", "horaires", "adresse", "repli", "indisponible"];
   const TEXT_LABELS = {
     salutation: "Accueil",
     horaires: "Horaires",
     adresse: "Adresse",
     repli: "Repli",
+    indisponible: "Indisponible (après 1 min sans question)",
   };
   const ALLOWED_VOICES = ["fr-FR-DeniseNeural", "fr-FR-HenriNeural"];
   const DEFAULT_VOICE = "fr-FR-DeniseNeural";
@@ -44,13 +45,15 @@
   }
 
   function getMyId() {
-    const managerId = window.callManager && window.callManager.myId;
-    return String(
+    const manager = window.callManager;
+    if (manager) {
+      return normalizeId(manager.activeUserId || manager.myId || "");
+    }
+    return normalizeId(
       localStorage.getItem("myUserID") ||
-      managerId ||
       localStorage.getItem("app_user_id") ||
       "",
-    ).trim().toUpperCase();
+    );
   }
 
   function getAuthToken() {
@@ -412,7 +415,7 @@
         } else if (response.status === 403) {
           setStatus("Ce compte n'est pas autorisé à modifier cette boutique.", "error");
         } else if (response.status === 400) {
-          setStatus(data && data.error || "Vérifiez les 4 textes (300 caractères maximum).", "error");
+          setStatus(data && data.error || "Vérifiez les 5 textes (300 caractères maximum).", "error");
         } else {
           setStatus(`Enregistrement impossible (HTTP ${response.status}).`, "error");
         }
@@ -474,19 +477,19 @@
   function installIdentityWatchers() {
     wrapConnectWebSocket();
 
+    window.addEventListener("callmanager:registered", () => {
+      const manager = window.callManager;
+      const activeId = manager && (manager.activeUserId || manager.myId);
+      if (activeId && manager.isBoutiqueId && !manager.isBoutiqueId(activeId)) {
+        if (dom.button) dom.button.hidden = true;
+      }
+      refreshVisibility(true).catch(() => {});
+    });
+
     const identifyButton = byId("btn-identify-user");
     if (identifyButton) {
       identifyButton.addEventListener("click", () => {
         window.setTimeout(() => refreshVisibility(true).catch(() => {}), 1600);
-      });
-    }
-
-    const manualInput = byId("manual-user-id");
-    if (manualInput) {
-      manualInput.addEventListener("keydown", (event) => {
-        if (event.key === "Enter") {
-          window.setTimeout(() => refreshVisibility(true).catch(() => {}), 1600);
-        }
       });
     }
 

@@ -3520,6 +3520,7 @@ const FALLBACK_BOUTIQUE = {
     horaires: "Nous sommes ouverts du lundi au samedi, de 8 h à 18 h.",
     adresse: "Nous sommes situés au marché central.",
     repli: "Je peux uniquement vous renseigner sur les horaires d'ouverture et l'adresse de la boutique.",
+    indisponible: "Votre correspondant est totalement indisponible pour le moment. Il vous rappellera dès que possible. Au revoir.",
   },
   audios: {
     salutation: "audio/boutique-salutation.wav",
@@ -3546,8 +3547,20 @@ if (!RESERVED_BOUTIQUES["BOUTIQUE-SOLEIL"]) {
 // Personnalisation des messages vocaux des boutiques (Firestore + catalogue mémoire)
 const BOUTIQUES_COLLECTION = "boutiques";
 const BOUTIQUE_TEXT_KEYS = ["salutation", "horaires", "adresse", "repli"];
+const BOUTIQUE_OPTIONAL_TEXT_KEYS = ["indisponible"];
+const BOUTIQUE_ALL_TEXT_KEYS = [...BOUTIQUE_TEXT_KEYS, ...BOUTIQUE_OPTIONAL_TEXT_KEYS];
 const BOUTIQUE_ALLOWED_VOICES = ["fr-FR-DeniseNeural", "fr-FR-HenriNeural"];
 const BOUTIQUE_TEXT_MAX_LENGTH = 300;
+const DEFAULT_BOUTIQUE_UNAVAILABLE_TEXT =
+  "Votre correspondant est totalement indisponible pour le moment. Il vous rappellera dès que possible. Au revoir.";
+
+// Garantit le repli même pour un catalogue JSON plus ancien.
+for (const boutique of Object.values(RESERVED_BOUTIQUES)) {
+  boutique.textes = { ...(boutique.textes || {}) };
+  if (!boutique.textes.indisponible) {
+    boutique.textes.indisponible = DEFAULT_BOUTIQUE_UNAVAILABLE_TEXT;
+  }
+}
 
 function cleanBoutiqueText(value) {
   if (typeof value !== "string") return "";
@@ -3587,10 +3600,17 @@ function applyBoutiqueOverride(boutique, data) {
 
   if (data.textes && typeof data.textes === "object") {
     boutique.textes = { ...(boutique.textes || {}) };
-    for (const key of BOUTIQUE_TEXT_KEYS) {
+    for (const key of BOUTIQUE_ALL_TEXT_KEYS) {
       const text = cleanBoutiqueText(data.textes[key]);
       if (text) boutique.textes[key] = text.slice(0, BOUTIQUE_TEXT_MAX_LENGTH);
     }
+  }
+
+  // Repli systématique : un document Firestore plus ancien peut ne pas
+  // contenir encore le message d'indisponibilité.
+  boutique.textes = { ...(boutique.textes || {}) };
+  if (!boutique.textes.indisponible) {
+    boutique.textes.indisponible = DEFAULT_BOUTIQUE_UNAVAILABLE_TEXT;
   }
 
   return boutique;
@@ -3719,6 +3739,22 @@ app.put("/api/boutiques/:id/messages", async (req, res) => {
     textes[key] = cleaned;
   }
 
+  // Le 5e message est optionnel pour rester rétrocompatible avec les
+  // clients qui n'envoient encore que les quatre textes historiques.
+  for (const key of BOUTIQUE_OPTIONAL_TEXT_KEYS) {
+    if (!(key in body.textes)) continue;
+    const cleaned = cleanBoutiqueText(body.textes[key]);
+    if (!cleaned) {
+      return res.status(400).json({ error: `Le texte "${key}" ne peut pas être vide` });
+    }
+    if (cleaned.length > BOUTIQUE_TEXT_MAX_LENGTH) {
+      return res.status(400).json({
+        error: `Le texte "${key}" dépasse la limite de ${BOUTIQUE_TEXT_MAX_LENGTH} caractères (${cleaned.length} reçus)`,
+      });
+    }
+    textes[key] = cleaned;
+  }
+
   let persisted = true;
   try {
     await withBoutiqueTimeout(
@@ -3772,13 +3808,14 @@ async function generateBoutiqueTts(voice, text) {
 app.get("/api/boutique-tts", async (req, res) => {
   const boutiqueId = getBoutiqueId(req.query?.boutiqueId);
   const type = String(req.query?.type || "");
-  const validTypes = ["salutation", "horaires", "adresse", "repli"];
+  const validTypes = [...BOUTIQUE_ALL_TEXT_KEYS];
   if (!validTypes.includes(type)) {
     return res.status(400).json({ error: "Type de texte boutique invalide" });
   }
 
   const boutique = RESERVED_BOUTIQUES[boutiqueId];
-  const text = boutique?.textes?.[type];
+  const fallbackText = type === "indisponible" ? DEFAULT_BOUTIQUE_UNAVAILABLE_TEXT : "";
+  const text = boutique?.textes?.[type] || fallbackText;
   if (!boutique || !text) {
     return res.status(404).json({ error: "Texte boutique introuvable" });
   }

@@ -16,6 +16,8 @@
     #btn-boutique-speak[hidden],
     #btn-boutique-hangup[hidden],
     #btn-boutique-messages[hidden],
+    #btn-disconnect-boutique[hidden],
+    #identify-status-message[hidden],
     #boutique-messages-modal[hidden] {
       display: none;
     }
@@ -220,6 +222,61 @@
     #btn-boutique-hangup:focus-visible {
       outline: 3px solid #7ab7ff;
       outline-offset: 3px;
+    }
+
+    #boutique-identify-select {
+      width: 100%;
+      min-height: 48px;
+      padding: 10px 12px;
+      border: 1px solid var(--border);
+      border-radius: var(--radius-md);
+      background: var(--surface);
+      color: var(--text);
+      text-align: left;
+    }
+
+    #boutique-identify-select:focus-visible {
+      outline: 3px solid #7ab7ff;
+      outline-offset: 2px;
+    }
+
+    .boutique-identify-actions {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 10px;
+      margin-top: 12px;
+    }
+
+    .boutique-identify-actions .btn {
+      flex: 1 1 190px;
+    }
+
+    #identify-status-message {
+      margin: 12px 0 0;
+      padding: 10px 12px;
+      border: 1px solid transparent;
+      border-radius: 12px;
+      font-size: 13px;
+      font-weight: 600;
+      line-height: 1.45;
+    }
+
+    #identify-status-message[data-tone="success"] {
+      border-color: #9ed9b9;
+      background: #e8f7ef;
+      color: #0f6b3f;
+    }
+
+    #identify-status-message[data-tone="error"] {
+      border-color: #f2b8b8;
+      background: #fdecec;
+      color: #a12626;
+    }
+
+    #identify-status-message[data-tone="info"] {
+      border-color: #bfd4f7;
+      background: #eef4ff;
+      color: #25579c;
     }
 
     .boutique-messages-entry {
@@ -490,7 +547,7 @@
     <audio id="remoteAudio" autoplay playsinline></audio>
     <header class="home-header"><div><p class="eyebrow">Communication s&eacute;curis&eacute;e</p><h1>Terminal</h1></div><div id="status" class="status-pill" role="status"><span class="status-indicator"></span><span class="status-label">Hors ligne</span></div></header>
     <section class="card id-card" aria-label="Identifiant du terminal"><div><span class="label">Votre identifiant</span><div id="my-id-display" class="id-box">G&eacute;n&eacute;ration...</div></div><button id="btn-copy" class="btn btn-secondary" type="button" onclick="copyMyId()" aria-label="Copier mon identifiant"><i class="fa-regular fa-copy"></i> Copier l'ID</button></section>
-    <section class="card" aria-label="Identification manuelle"><div><p class="eyebrow">Identification</p><label class="sr-only" for="manual-user-id">Identifiant &agrave; utiliser</label><input type="text" id="manual-user-id" placeholder="Saisir un identifiant" autocomplete="off"/><button id="btn-identify-user" class="btn btn-secondary" type="button">S'identifier</button></div></section>
+    <section class="card" aria-label="Connexion boutique"><div><p class="eyebrow">Boutique</p><label class="sr-only" for="boutique-identify-select">Choisir une boutique</label><select id="boutique-identify-select"><option value="">-- Choisir une boutique --</option></select><div class="boutique-identify-actions"><button id="btn-identify-user" class="btn btn-primary" type="button">Se connecter</button><button id="btn-disconnect-boutique" class="btn btn-secondary" type="button" hidden>D&eacute;connecter la boutique</button></div><p id="identify-status-message" role="status" aria-live="polite" hidden></p></div></section>
     <section class="card boutique-messages-entry" aria-label="Messages vocaux de la boutique">
       <div><p class="eyebrow">Boutique connect&eacute;e</p><h2>Personnaliser l'accueil t&eacute;l&eacute;phonique</h2></div>
       <button id="btn-boutique-messages" class="btn btn-secondary" type="button" hidden><i class="fa-solid fa-microphone-lines"></i> Mes messages vocaux</button>
@@ -580,6 +637,12 @@
           <button type="button" class="btn btn-secondary boutique-preview-btn" data-boutique-preview="repli">Écouter</button>
         </div>
 
+        <div class="boutique-message-field">
+          <div class="boutique-message-head"><label for="boutique-text-indisponible">Indisponible (après 1 min sans question)</label><span id="boutique-count-indisponible" class="boutique-message-count">0 / 300</span></div>
+          <textarea id="boutique-text-indisponible" maxlength="300" rows="4" placeholder="Message lu après une minute sans question, avant de raccrocher"></textarea>
+          <button type="button" class="btn btn-secondary boutique-preview-btn" data-boutique-preview="indisponible">Écouter</button>
+        </div>
+
         <p id="boutique-messages-status" class="boutique-messages-status" role="status" aria-live="polite"></p>
       </div>
 
@@ -607,32 +670,268 @@
   <!-- Extensions pour les réunions planifiées -->
   <script src="js/Meetings.js"></script>
   <script>
-    const manualUserIdInput = document.getElementById("manual-user-id");
-    const identifyUserButton = document.getElementById("btn-identify-user");
-
-    function identifyManualUser() {
+    const boutiqueIdentifySelect = document.getElementById("boutique-identify-select");
+    const connectBoutiqueButton = document.getElementById("btn-identify-user");
+    const disconnectBoutiqueButton = document.getElementById("btn-disconnect-boutique");
+    const identifyStatusMessage = document.getElementById("identify-status-message");
+    const boutiqueApiBaseUrl = (() => {
       try {
-        const normalizedId = manualUserIdInput.value.trim().toUpperCase();
-        if (!normalizedId) return;
+        if (typeof CallManager !== "undefined" && CallManager.HTTP_SERVER_URL) {
+          return CallManager.HTTP_SERVER_URL;
+        }
+      } catch (_) {}
+      return "https://serveur-appel.onrender.com";
+    })();
 
-        localStorage.setItem("myUserID", normalizedId);
-        localStorage.setItem("app_user_id", normalizedId);
-        if (window.callManager) window.callManager.myId = normalizedId;
-        if (typeof window.disconnectWebSocket === "function") window.disconnectWebSocket();
-        if (typeof window.connectWebSocket === "function") window.connectWebSocket();
+    let identifyAttempt = 0;
+    let identifyTimeout = null;
 
-      } catch (error) {
-        console.error("Identification manuelle impossible:", error);
+    function setIdentifyStatus(message, tone) {
+      if (!identifyStatusMessage) return;
+      identifyStatusMessage.textContent = message || "";
+      identifyStatusMessage.hidden = !message;
+      if (tone) {
+        identifyStatusMessage.dataset.tone = tone;
+      } else {
+        delete identifyStatusMessage.dataset.tone;
       }
     }
 
-    identifyUserButton.addEventListener("click", identifyManualUser);
-    manualUserIdInput.addEventListener("keydown", (event) => {
-      if (event.key === "Enter") {
-        event.preventDefault();
-        identifyManualUser();
+    function waitForReconnect(ms) {
+      return new Promise((resolve) => window.setTimeout(resolve, ms));
+    }
+
+    function getBoutiqueNameFromOption(option, fallbackId) {
+      if (option && option.dataset && option.dataset.nom) return option.dataset.nom;
+      if (option && option.textContent) {
+        return option.textContent.replace(/\s*\([^)]*\)\s*$/, "").trim() || fallbackId;
+      }
+      const manager = window.callManager;
+      if (manager && manager.boutiqueNames && manager.boutiqueNames.get(fallbackId)) {
+        return manager.boutiqueNames.get(fallbackId);
+      }
+      return fallbackId;
+    }
+
+    async function loadBoutiqueOptions() {
+      if (!boutiqueIdentifySelect) return;
+      const previousValue = boutiqueIdentifySelect.value;
+      boutiqueIdentifySelect.disabled = true;
+
+      try {
+        const response = await fetch(
+          `${boutiqueApiBaseUrl}/api/boutiques?_=${Date.now()}`,
+          { cache: "no-store", headers: { "Accept": "application/json" } },
+        );
+        if (!response.ok) throw new Error(`HTTP ${response.status}`);
+
+        const payload = await response.json();
+        const boutiques = Array.isArray(payload) ? payload : Object.values(payload || {});
+        const placeholder = document.createElement("option");
+        placeholder.value = "";
+        placeholder.textContent = "-- Choisir une boutique --";
+
+        const options = [placeholder];
+        boutiques.forEach((boutique) => {
+          const boutiqueId = String(boutique && boutique.id || "").trim().toUpperCase();
+          if (!boutiqueId) return;
+          const boutiqueNom = String(boutique && boutique.nom || boutiqueId).trim() || boutiqueId;
+          const option = document.createElement("option");
+          option.value = boutiqueId;
+          option.textContent = `${boutiqueNom} (${boutiqueId})`;
+          option.dataset.nom = boutiqueNom;
+          options.push(option);
+        });
+
+        boutiqueIdentifySelect.replaceChildren(...options);
+        if (
+          previousValue &&
+          Array.from(boutiqueIdentifySelect.options).some((option) => option.value === previousValue)
+        ) {
+          boutiqueIdentifySelect.value = previousValue;
+        }
+      } catch (error) {
+        console.warn("Chargement de la liste des boutiques impossible:", error);
+        setIdentifyStatus(
+          "Impossible de charger la liste des boutiques. Vérifiez votre connexion puis réessayez.",
+          "error",
+        );
+      } finally {
+        boutiqueIdentifySelect.disabled = false;
+      }
+    }
+
+    async function connectSelectedBoutique() {
+      const boutiqueId = String(boutiqueIdentifySelect && boutiqueIdentifySelect.value || "")
+        .trim()
+        .toUpperCase();
+
+      if (!boutiqueId) {
+        setIdentifyStatus(
+          "Veuillez choisir une boutique avant de vous connecter.",
+          "error",
+        );
+        if (boutiqueIdentifySelect) boutiqueIdentifySelect.focus();
+        return;
+      }
+
+      const selectedOption = boutiqueIdentifySelect.selectedOptions
+        ? boutiqueIdentifySelect.selectedOptions[0]
+        : null;
+      const boutiqueNom = getBoutiqueNameFromOption(selectedOption, boutiqueId);
+      const attempt = ++identifyAttempt;
+      window.clearTimeout(identifyTimeout);
+
+      connectBoutiqueButton.disabled = true;
+      disconnectBoutiqueButton.disabled = true;
+      setIdentifyStatus("Connexion en cours...", "info");
+
+      try {
+        if (!window.callManager || typeof window.callManager.setActiveUserId !== "function") {
+          throw new Error("CallManager indisponible");
+        }
+
+        if (typeof window.disconnectWebSocket === "function") {
+          window.disconnectWebSocket();
+        }
+        // ID boutique uniquement en mémoire : aucune écriture dans localStorage.
+        window.callManager.setActiveUserId(boutiqueId, {
+          nom: boutiqueNom,
+          reason: "boutique-login",
+        });
+
+        await waitForReconnect(180);
+        if (typeof window.connectWebSocket === "function") {
+          await window.connectWebSocket();
+        }
+
+        // La confirmation de succès est affichée uniquement à la réception
+        // du message serveur `registered` (événement callmanager:registered).
+        identifyTimeout = window.setTimeout(() => {
+          if (attempt !== identifyAttempt) return;
+          if (identifyStatusMessage && identifyStatusMessage.dataset.tone === "info") {
+            setIdentifyStatus(
+              "Connexion non confirmée par le serveur. Vérifiez votre connexion puis réessayez.",
+              "error",
+            );
+            connectBoutiqueButton.disabled = false;
+            disconnectBoutiqueButton.disabled = false;
+          }
+        }, 12000);
+      } catch (error) {
+        if (attempt === identifyAttempt) {
+          setIdentifyStatus(`Connexion impossible : ${error.message || error}`, "error");
+        }
+        connectBoutiqueButton.disabled = false;
+        disconnectBoutiqueButton.disabled = false;
+      }
+    }
+
+    async function disconnectBoutiqueSession() {
+      if (!window.callManager || typeof window.callManager.usePersonalIdentity !== "function") {
+        setIdentifyStatus("Impossible de revenir à l'identifiant personnel.", "error");
+        return;
+      }
+
+      const attempt = ++identifyAttempt;
+      window.clearTimeout(identifyTimeout);
+      connectBoutiqueButton.disabled = true;
+      disconnectBoutiqueButton.disabled = true;
+      setIdentifyStatus("Déconnexion de la boutique en cours...", "info");
+
+      try {
+        if (typeof window.disconnectWebSocket === "function") {
+          window.disconnectWebSocket();
+        }
+        window.callManager.usePersonalIdentity({ reason: "boutique-logout" });
+
+        await waitForReconnect(180);
+        if (typeof window.connectWebSocket === "function") {
+          await window.connectWebSocket();
+        }
+
+        identifyTimeout = window.setTimeout(() => {
+          if (attempt !== identifyAttempt) return;
+          if (identifyStatusMessage && identifyStatusMessage.dataset.tone === "info") {
+            setIdentifyStatus(
+              "Retour à l'identifiant personnel non confirmé par le serveur. Vérifiez votre connexion.",
+              "error",
+            );
+            connectBoutiqueButton.disabled = false;
+            disconnectBoutiqueButton.disabled = false;
+          }
+        }, 12000);
+      } catch (error) {
+        if (attempt === identifyAttempt) {
+          setIdentifyStatus(
+            `Retour à l'identifiant personnel impossible : ${error.message || error}`,
+            "error",
+          );
+        }
+        connectBoutiqueButton.disabled = false;
+        disconnectBoutiqueButton.disabled = false;
+      }
+    }
+
+    window.addEventListener("callmanager:registered", (event) => {
+      const detail = event.detail || {};
+      ++identifyAttempt;
+      window.clearTimeout(identifyTimeout);
+      connectBoutiqueButton.disabled = false;
+      disconnectBoutiqueButton.disabled = false;
+
+      if (detail.isBoutique) {
+        if (boutiqueIdentifySelect) boutiqueIdentifySelect.value = detail.boutiqueId || "";
+        disconnectBoutiqueButton.hidden = false;
+        setIdentifyStatus(
+          `Connexion réussie — connecté en tant que ${detail.boutiqueNom || detail.boutiqueId} (${detail.boutiqueId})`,
+          "success",
+        );
+      } else if (detail.reason === "boutique-logout") {
+        if (boutiqueIdentifySelect) boutiqueIdentifySelect.value = "";
+        disconnectBoutiqueButton.hidden = true;
+        setIdentifyStatus(
+          `Déconnecté de la boutique. Retour à l'identifiant personnel ${detail.userId}.`,
+          "success",
+        );
+      } else {
+        disconnectBoutiqueButton.hidden = true;
       }
     });
+
+    window.addEventListener("callmanager:registration-error", (event) => {
+      const reason = event.detail && event.detail.reason
+        ? event.detail.reason
+        : "inscription refusée par le serveur";
+      ++identifyAttempt;
+      window.clearTimeout(identifyTimeout);
+      connectBoutiqueButton.disabled = false;
+      disconnectBoutiqueButton.disabled = false;
+      setIdentifyStatus(`Connexion refusée : ${reason}`, "error");
+
+      const manager = window.callManager;
+      if (
+        manager &&
+        typeof manager.isBoutiqueId === "function" &&
+        manager.isBoutiqueId(manager.activeUserId)
+      ) {
+        disconnectBoutiqueButton.hidden = false;
+      }
+    });
+
+    if (boutiqueIdentifySelect) {
+      boutiqueIdentifySelect.addEventListener("change", () => {
+        // Changer de boutique ne lance jamais la connexion automatiquement.
+        if (identifyStatusMessage && identifyStatusMessage.dataset.tone === "error") {
+          setIdentifyStatus("", "");
+        }
+      });
+    }
+
+    connectBoutiqueButton.addEventListener("click", connectSelectedBoutique);
+    disconnectBoutiqueButton.addEventListener("click", disconnectBoutiqueSession);
+
+    loadBoutiqueOptions();
   </script>
 </body>
 
