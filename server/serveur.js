@@ -3528,6 +3528,14 @@ const FALLBACK_BOUTIQUE = {
     adresse: "audio/boutique-adresse.wav",
     repli: "audio/boutique-repli.wav",
   },
+  faq: [
+    {
+      id: "faq-livraison",
+      label: "Livraison",
+      motsCles: ["livraison", "livrer", "domicile", "expedition"],
+      reponse: "Nous livrons partout en ville sous 24 heures.",
+    },
+  ],
 };
 const RESERVED_BOUTIQUES = {};
 
@@ -3551,6 +3559,19 @@ const BOUTIQUE_OPTIONAL_TEXT_KEYS = ["indisponible"];
 const BOUTIQUE_ALL_TEXT_KEYS = [...BOUTIQUE_TEXT_KEYS, ...BOUTIQUE_OPTIONAL_TEXT_KEYS];
 const BOUTIQUE_ALLOWED_VOICES = ["fr-FR-DeniseNeural", "fr-FR-HenriNeural"];
 const BOUTIQUE_TEXT_MAX_LENGTH = 300;
+const BOUTIQUE_FAQ_MAX_ITEMS = 5;
+const BOUTIQUE_FAQ_LABEL_MAX_LENGTH = 40;
+const BOUTIQUE_FAQ_KEYWORDS_MAX_ITEMS = 8;
+const BOUTIQUE_FAQ_KEYWORD_MAX_LENGTH = 30;
+const BOUTIQUE_FAQ_ANSWER_MAX_LENGTH = 300;
+const BOUTIQUE_FAQ_ID_MAX_LENGTH = 40;
+const BOUTIQUE_MISSED_CALLS_SUBCOLLECTION = "appels_manques";
+const BOUTIQUE_MISSED_CALL_REASONS = [
+  "inactivity_60s",
+  "caller_hangup",
+  "boutique_refused",
+  "boutique_offline",
+];
 const DEFAULT_BOUTIQUE_UNAVAILABLE_TEXT =
   "Votre correspondant est totalement indisponible pour le moment. Il vous rappellera dès que possible. Au revoir.";
 
@@ -3560,6 +3581,7 @@ for (const boutique of Object.values(RESERVED_BOUTIQUES)) {
   if (!boutique.textes.indisponible) {
     boutique.textes.indisponible = DEFAULT_BOUTIQUE_UNAVAILABLE_TEXT;
   }
+  boutique.faq = normalizeStoredBoutiqueFaq(boutique.faq);
 }
 
 function cleanBoutiqueText(value) {
@@ -3577,6 +3599,141 @@ function cleanBoutiqueText(value) {
 
 function normalizeBoutiqueId(value) {
   return String(value || "").trim().toUpperCase();
+}
+
+function cleanBoutiqueFaqLine(value) {
+  return cleanBoutiqueText(value).replace(/\s+/g, " ");
+}
+
+function sanitizeFaqId(value) {
+  return String(value || "")
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9-]+/g, "-")
+    .replace(/-+/g, "-")
+    .replace(/^-+|-+$/g, "")
+    .slice(0, BOUTIQUE_FAQ_ID_MAX_LENGTH);
+}
+
+function generateUniqueFaqId(usedIds) {
+  let index = 1;
+  while (usedIds.has(`faq-${index}`)) index += 1;
+  return `faq-${index}`;
+}
+
+function ensureUniqueFaqId(rawId, usedIds) {
+  let id = sanitizeFaqId(rawId);
+  if (!id) {
+    id = generateUniqueFaqId(usedIds);
+  } else if (usedIds.has(id)) {
+    const base = id;
+    let suffix = 2;
+    while (usedIds.has(`${base}-${suffix}`)) suffix += 1;
+    id = `${base}-${suffix}`;
+  }
+  usedIds.add(id);
+  return id;
+}
+
+function validateBoutiqueFaq(rawFaq) {
+  if (!Array.isArray(rawFaq)) {
+    return { ok: false, error: "Le champ faq doit être un tableau" };
+  }
+  if (rawFaq.length > BOUTIQUE_FAQ_MAX_ITEMS) {
+    return {
+      ok: false,
+      error: `La FAQ ne peut pas contenir plus de ${BOUTIQUE_FAQ_MAX_ITEMS} questions`,
+    };
+  }
+
+  const usedIds = new Set();
+  const faq = [];
+  for (let index = 0; index < rawFaq.length; index += 1) {
+    const entry = rawFaq[index];
+    const position = index + 1;
+    if (!entry || typeof entry !== "object" || Array.isArray(entry)) {
+      return { ok: false, error: `FAQ ${position} : entrée invalide` };
+    }
+
+    const label = cleanBoutiqueFaqLine(entry.label);
+    if (!label) {
+      return { ok: false, error: `FAQ ${position} : le libellé (label) est requis` };
+    }
+    if (label.length > BOUTIQUE_FAQ_LABEL_MAX_LENGTH) {
+      return {
+        ok: false,
+        error: `FAQ ${position} : le libellé dépasse ${BOUTIQUE_FAQ_LABEL_MAX_LENGTH} caractères`,
+      };
+    }
+
+    if (!Array.isArray(entry.motsCles)) {
+      return { ok: false, error: `FAQ ${position} : motsCles doit être un tableau` };
+    }
+    if (
+      entry.motsCles.length < 1 ||
+      entry.motsCles.length > BOUTIQUE_FAQ_KEYWORDS_MAX_ITEMS
+    ) {
+      return {
+        ok: false,
+        error: `FAQ ${position} : motsCles doit contenir entre 1 et ${BOUTIQUE_FAQ_KEYWORDS_MAX_ITEMS} éléments`,
+      };
+    }
+    const motsCles = [];
+    for (const rawKeyword of entry.motsCles) {
+      const keyword = cleanBoutiqueFaqLine(rawKeyword);
+      if (!keyword) {
+        return { ok: false, error: `FAQ ${position} : un mot-clé est vide` };
+      }
+      if (keyword.length > BOUTIQUE_FAQ_KEYWORD_MAX_LENGTH) {
+        return {
+          ok: false,
+          error: `FAQ ${position} : un mot-clé dépasse ${BOUTIQUE_FAQ_KEYWORD_MAX_LENGTH} caractères`,
+        };
+      }
+      motsCles.push(keyword);
+    }
+
+    const reponse = cleanBoutiqueText(entry.reponse);
+    if (!reponse) {
+      return { ok: false, error: `FAQ ${position} : la réponse est requise` };
+    }
+    if (reponse.length > BOUTIQUE_FAQ_ANSWER_MAX_LENGTH) {
+      return {
+        ok: false,
+        error: `FAQ ${position} : la réponse dépasse ${BOUTIQUE_FAQ_ANSWER_MAX_LENGTH} caractères`,
+      };
+    }
+
+    const id = ensureUniqueFaqId(entry.id, usedIds);
+    faq.push({ id, label, motsCles, reponse });
+  }
+
+  return { ok: true, faq };
+}
+
+// Version tolérante pour les données déjà stockées dans Firestore ou le JSON.
+function normalizeStoredBoutiqueFaq(rawFaq) {
+  if (!Array.isArray(rawFaq)) return [];
+  const usedIds = new Set();
+  const faq = [];
+  for (const raw of rawFaq) {
+    if (!raw || typeof raw !== "object" || Array.isArray(raw)) continue;
+    const label = cleanBoutiqueFaqLine(raw.label).slice(0, BOUTIQUE_FAQ_LABEL_MAX_LENGTH);
+    const reponse = cleanBoutiqueText(raw.reponse).slice(0, BOUTIQUE_FAQ_ANSWER_MAX_LENGTH);
+    const motsCles = Array.isArray(raw.motsCles)
+      ? raw.motsCles
+          .map((keyword) =>
+            cleanBoutiqueFaqLine(keyword).slice(0, BOUTIQUE_FAQ_KEYWORD_MAX_LENGTH),
+          )
+          .filter(Boolean)
+          .slice(0, BOUTIQUE_FAQ_KEYWORDS_MAX_ITEMS)
+      : [];
+    if (!label || !reponse || motsCles.length < 1) continue;
+    const id = ensureUniqueFaqId(raw.id, usedIds);
+    faq.push({ id, label, motsCles, reponse });
+    if (faq.length >= BOUTIQUE_FAQ_MAX_ITEMS) break;
+  }
+  return faq;
 }
 
 function withBoutiqueTimeout(promise, message, delay = 5000) {
@@ -3611,6 +3768,13 @@ function applyBoutiqueOverride(boutique, data) {
   boutique.textes = { ...(boutique.textes || {}) };
   if (!boutique.textes.indisponible) {
     boutique.textes.indisponible = DEFAULT_BOUTIQUE_UNAVAILABLE_TEXT;
+  }
+
+  if (data.faq !== undefined) {
+    boutique.faq = normalizeStoredBoutiqueFaq(data.faq);
+  }
+  if (!Array.isArray(boutique.faq)) {
+    boutique.faq = [];
   }
 
   return boutique;
@@ -3755,15 +3919,28 @@ app.put("/api/boutiques/:id/messages", async (req, res) => {
     textes[key] = cleaned;
   }
 
+  let faq = null;
+  if (body.faq !== undefined) {
+    const faqResult = validateBoutiqueFaq(body.faq);
+    if (!faqResult.ok) {
+      return res.status(400).json({ error: faqResult.error });
+    }
+    faq = faqResult.faq;
+  }
+
   let persisted = true;
   try {
+    const firestorePayload = {
+      voix: voice,
+      textes,
+      updatedAt: FieldValue.serverTimestamp(),
+    };
+    if (faq !== null) {
+      firestorePayload.faq = faq;
+    }
     await withBoutiqueTimeout(
       db.collection(BOUTIQUES_COLLECTION).doc(boutiqueId).set(
-        {
-          voix: voice,
-          textes,
-          updatedAt: FieldValue.serverTimestamp(),
-        },
+        firestorePayload,
         { merge: true },
       ),
       "Délai Firestore dépassé pour la sauvegarde des messages",
@@ -3779,6 +3956,11 @@ app.put("/api/boutiques/:id/messages", async (req, res) => {
 
   boutique.voix = voice;
   boutique.textes = { ...(boutique.textes || {}), ...textes };
+  if (faq !== null) {
+    boutique.faq = faq;
+  } else if (!Array.isArray(boutique.faq)) {
+    boutique.faq = [];
+  }
 
   for (const key of Array.from(boutiqueTtsCache.keys())) {
     if (key.startsWith(`${boutiqueId}:`)) {
@@ -3808,20 +3990,37 @@ async function generateBoutiqueTts(voice, text) {
 app.get("/api/boutique-tts", async (req, res) => {
   const boutiqueId = getBoutiqueId(req.query?.boutiqueId);
   const type = String(req.query?.type || "");
+  const isFaq = type === "faq";
   const validTypes = [...BOUTIQUE_ALL_TEXT_KEYS];
-  if (!validTypes.includes(type)) {
+  if (!isFaq && !validTypes.includes(type)) {
     return res.status(400).json({ error: "Type de texte boutique invalide" });
   }
 
   const boutique = RESERVED_BOUTIQUES[boutiqueId];
-  const fallbackText = type === "indisponible" ? DEFAULT_BOUTIQUE_UNAVAILABLE_TEXT : "";
-  const text = boutique?.textes?.[type] || fallbackText;
-  if (!boutique || !text) {
-    return res.status(404).json({ error: "Texte boutique introuvable" });
+  let text = "";
+  let faqId = "";
+  if (isFaq) {
+    faqId = String(req.query?.faqId || "").trim();
+    const faqList = Array.isArray(boutique?.faq) ? boutique.faq : [];
+    const faqItem = faqId
+      ? faqList.find((item) => item && item.id === faqId)
+      : null;
+    if (!boutique || !faqItem) {
+      return res.status(404).json({ error: "Question FAQ introuvable" });
+    }
+    text = faqItem.reponse;
+  } else {
+    const fallbackText = type === "indisponible" ? DEFAULT_BOUTIQUE_UNAVAILABLE_TEXT : "";
+    text = boutique?.textes?.[type] || fallbackText;
+    if (!boutique || !text) {
+      return res.status(404).json({ error: "Texte boutique introuvable" });
+    }
   }
 
   const voice = boutique.voix || "fr-FR-DeniseNeural";
-  const cacheKey = `${boutiqueId}:${type}:${voice}:${text}`;
+  const cacheKey = isFaq
+    ? `${boutiqueId}:faq:${faqId}:${voice}:${text}`
+    : `${boutiqueId}:${type}:${voice}:${text}`;
   let generation = boutiqueTtsCache.get(cacheKey);
   if (!generation) {
     generation = Promise.race([
@@ -3968,6 +4167,402 @@ app.post("/api/boutique-notice", (req, res) => {
 
   boutiqueNotices.set(callId, boutiqueNotice);
   return res.json({ notice: boutiqueNotice });
+});
+
+// =========================================================
+// APPELS MANQUÉS DES BOUTIQUES
+// =========================================================
+const boutiqueMissedCallsFallback = new Map();
+
+function getBoutiqueMissedCallsFallbackMap(boutiqueId) {
+  let entries = boutiqueMissedCallsFallback.get(boutiqueId);
+  if (!entries) {
+    entries = new Map();
+    boutiqueMissedCallsFallback.set(boutiqueId, entries);
+  }
+  return entries;
+}
+
+function getBoutiqueMissedCallsCollection(boutiqueId) {
+  return db
+    .collection(BOUTIQUES_COLLECTION)
+    .doc(boutiqueId)
+    .collection(BOUTIQUE_MISSED_CALLS_SUBCOLLECTION);
+}
+
+function safeBoutiqueMissedCallId(callId) {
+  const safe = String(callId || "")
+    .trim()
+    .replace(/[^a-zA-Z0-9_-]/g, "_")
+    .slice(0, 120);
+  return safe || `call_${Date.now()}`;
+}
+
+function missedCallTimestampToMillis(value) {
+  if (!value) return 0;
+  if (typeof value.toMillis === "function") return value.toMillis();
+  if (typeof value.toDate === "function") return value.toDate().getTime();
+  if (value instanceof Date) return value.getTime();
+  if (typeof value === "number") return Number.isFinite(value) ? value : 0;
+  if (typeof value === "string") {
+    const parsed = Date.parse(value);
+    return Number.isFinite(parsed) ? parsed : 0;
+  }
+  return 0;
+}
+
+function serializeBoutiqueMissedCall(record, docId) {
+  const data = record && typeof record === "object" ? record : {};
+  const createdAtMs = missedCallTimestampToMillis(data.createdAt);
+  const calledBackAtMs = missedCallTimestampToMillis(data.calledBackAt);
+  return {
+    id: docId || safeBoutiqueMissedCallId(data.callId),
+    callId: typeof data.callId === "string" ? data.callId : "",
+    boutiqueId: typeof data.boutiqueId === "string" ? data.boutiqueId : "",
+    callerId: typeof data.callerId === "string" ? data.callerId : "",
+    reason: typeof data.reason === "string" ? data.reason : "",
+    questions: Array.isArray(data.questions)
+      ? data.questions.filter((question) => typeof question === "string")
+      : [],
+    seen: data.seen === true,
+    calledBack: data.calledBack === true,
+    createdAt: createdAtMs ? new Date(createdAtMs).toISOString() : null,
+    calledBackAt: calledBackAtMs ? new Date(calledBackAtMs).toISOString() : null,
+  };
+}
+
+function notifyBoutiqueMissedCallUpdated(boutiqueId) {
+  const user = users.get(boutiqueId);
+  const targetWs = user?.ws;
+  if (targetWs && targetWs.readyState === WebSocket.OPEN) {
+    try {
+      targetWs.send(
+        JSON.stringify({ type: "boutique-missed-call-updated", boutiqueId }),
+      );
+    } catch (error) {
+      console.warn("Notification WebSocket appel manqué impossible:", error?.message || error);
+    }
+  }
+}
+
+async function upsertBoutiqueMissedCall(boutiqueId, payload) {
+  const docId = safeBoutiqueMissedCallId(payload.callId);
+  const fallbackMap = getBoutiqueMissedCallsFallbackMap(boutiqueId);
+  const createdAtFallback = new Date().toISOString();
+
+  try {
+    const docRef = getBoutiqueMissedCallsCollection(boutiqueId).doc(docId);
+    let existing = null;
+    try {
+      const snapshot = await withBoutiqueTimeout(
+        docRef.get(),
+        "Délai Firestore dépassé pour la lecture de l'appel manqué",
+        2500,
+      );
+      if (snapshot.exists) existing = snapshot.data() || null;
+    } catch (_) {
+      existing = null;
+    }
+
+    const payloadData = {
+      callId: payload.callId,
+      boutiqueId,
+      callerId: payload.callerId,
+      reason: payload.reason,
+      questions: payload.questions,
+      seen: existing ? existing.seen === true : false,
+      calledBack: existing ? existing.calledBack === true : false,
+      createdAt:
+        existing && existing.createdAt ? existing.createdAt : FieldValue.serverTimestamp(),
+    };
+    if (existing && existing.calledBackAt) {
+      payloadData.calledBackAt = existing.calledBackAt;
+    }
+
+    await withBoutiqueTimeout(
+      docRef.set(payloadData, { merge: true }),
+      "Délai Firestore dépassé pour l'enregistrement de l'appel manqué",
+    );
+    fallbackMap.delete(docId);
+    return serializeBoutiqueMissedCall(
+      existing
+        ? { ...existing, ...payloadData }
+        : { ...payloadData, createdAt: createdAtFallback },
+      docId,
+    );
+  } catch (error) {
+    console.warn(
+      `⚠️ Firestore indisponible pour l'appel manqué ${boutiqueId}/${docId}, repli mémoire :`,
+      error?.message || error,
+    );
+    const existing = fallbackMap.get(docId) || null;
+    const record = existing
+      ? {
+          ...existing,
+          callId: payload.callId,
+          boutiqueId,
+          callerId: payload.callerId,
+          reason: payload.reason,
+          questions: payload.questions,
+        }
+      : {
+          callId: payload.callId,
+          boutiqueId,
+          callerId: payload.callerId,
+          reason: payload.reason,
+          questions: payload.questions,
+          seen: false,
+          calledBack: false,
+          createdAt: createdAtFallback,
+        };
+    fallbackMap.set(docId, record);
+    return serializeBoutiqueMissedCall(record, docId);
+  }
+}
+
+async function readBoutiqueMissedCalls(boutiqueId) {
+  const fallbackMap = boutiqueMissedCallsFallback.get(boutiqueId) || new Map();
+  const records = [];
+  const seenDocIds = new Set();
+
+  try {
+    const snapshot = await withBoutiqueTimeout(
+      getBoutiqueMissedCallsCollection(boutiqueId).get(),
+      "Délai Firestore dépassé pour la lecture des appels manqués",
+    );
+    snapshot.forEach((doc) => {
+      records.push(serializeBoutiqueMissedCall(doc.data() || {}, doc.id));
+      seenDocIds.add(doc.id);
+    });
+  } catch (error) {
+    console.warn(
+      `⚠️ Firestore indisponible pour les appels manqués de ${boutiqueId}, lecture du repli mémoire :`,
+      error?.message || error,
+    );
+  }
+
+  for (const [docId, record] of fallbackMap.entries()) {
+    if (seenDocIds.has(docId)) continue;
+    records.push(serializeBoutiqueMissedCall(record, docId));
+  }
+
+  records.sort(
+    (a, b) =>
+      missedCallTimestampToMillis(b.createdAt) - missedCallTimestampToMillis(a.createdAt),
+  );
+  const unseenCount = records.filter((record) => record.seen === false).length;
+  return { records, unseenCount };
+}
+
+async function markAllBoutiqueMissedCallsSeen(boutiqueId) {
+  const fallbackMap = boutiqueMissedCallsFallback.get(boutiqueId) || new Map();
+  let updated = 0;
+
+  try {
+    const collectionRef = getBoutiqueMissedCallsCollection(boutiqueId);
+    const snapshot = await withBoutiqueTimeout(
+      collectionRef.get(),
+      "Délai Firestore dépassé pour la lecture des appels manqués",
+    );
+    const unseenRefs = [];
+    snapshot.forEach((doc) => {
+      const data = doc.data() || {};
+      if (data.seen !== true) unseenRefs.push(doc.ref);
+    });
+    if (unseenRefs.length > 0) {
+      const batch = db.batch();
+      unseenRefs.forEach((docRef) => batch.update(docRef, { seen: true }));
+      await withBoutiqueTimeout(
+        batch.commit(),
+        "Délai Firestore dépassé pour le marquage des appels manqués",
+      );
+    }
+    updated = unseenRefs.length;
+  } catch (error) {
+    console.warn(
+      `⚠️ Firestore indisponible pour marquer les appels manqués de ${boutiqueId} comme vus, repli mémoire :`,
+      error?.message || error,
+    );
+  }
+
+  for (const record of fallbackMap.values()) {
+    if (record.seen !== true) {
+      record.seen = true;
+      updated += 1;
+    }
+  }
+  return updated;
+}
+
+async function markBoutiqueMissedCallCalledBack(boutiqueId, callId) {
+  const docId = safeBoutiqueMissedCallId(callId);
+  const fallbackMap = boutiqueMissedCallsFallback.get(boutiqueId) || new Map();
+  const calledBackAtFallback = new Date().toISOString();
+
+  try {
+    const docRef = getBoutiqueMissedCallsCollection(boutiqueId).doc(docId);
+    await withBoutiqueTimeout(
+      docRef.set(
+        {
+          seen: true,
+          calledBack: true,
+          calledBackAt: FieldValue.serverTimestamp(),
+        },
+        { merge: true },
+      ),
+      "Délai Firestore dépassé pour le rappel de l'appel manqué",
+    );
+    const existingFallback = fallbackMap.get(docId);
+    if (existingFallback) {
+      existingFallback.seen = true;
+      existingFallback.calledBack = true;
+      existingFallback.calledBackAt = calledBackAtFallback;
+    }
+    try {
+      const snapshot = await docRef.get();
+      if (snapshot.exists) {
+        return serializeBoutiqueMissedCall(snapshot.data() || {}, docId);
+      }
+    } catch (_) {}
+    return serializeBoutiqueMissedCall(
+      {
+        id: docId,
+        callId,
+        boutiqueId,
+        seen: true,
+        calledBack: true,
+        calledBackAt: calledBackAtFallback,
+      },
+      docId,
+    );
+  } catch (error) {
+    console.warn(
+      `⚠️ Firestore indisponible pour le rappel de ${boutiqueId}/${docId}, repli mémoire :`,
+      error?.message || error,
+    );
+    const existing = fallbackMap.get(docId) || {
+      callId,
+      boutiqueId,
+      callerId: "",
+      reason: "",
+      questions: [],
+      createdAt: calledBackAtFallback,
+    };
+    const record = {
+      ...existing,
+      callId,
+      boutiqueId,
+      seen: true,
+      calledBack: true,
+      calledBackAt: calledBackAtFallback,
+    };
+    fallbackMap.set(docId, record);
+    return serializeBoutiqueMissedCall(record, docId);
+  }
+}
+
+app.post("/api/boutiques/:id/missed-calls", requireAuth, async (req, res) => {
+  const boutiqueId = normalizeBoutiqueId(req.params?.id);
+  if (!RESERVED_BOUTIQUES[boutiqueId]) {
+    return res.status(404).json({ error: "Boutique introuvable" });
+  }
+
+  const body = req.body && typeof req.body === "object" ? req.body : {};
+  const callId = String(body.callId || "").trim();
+  if (!callId) {
+    return res.status(400).json({ error: "callId requis" });
+  }
+  const reason = String(body.reason || "").trim();
+  if (!BOUTIQUE_MISSED_CALL_REASONS.includes(reason)) {
+    return res.status(400).json({ error: "Motif d'appel manqué invalide" });
+  }
+
+  let questions = [];
+  if (body.questions !== undefined) {
+    if (!Array.isArray(body.questions)) {
+      return res.status(400).json({ error: "questions doit être un tableau" });
+    }
+    if (body.questions.length > 10) {
+      return res.status(400).json({ error: "Maximum 10 questions" });
+    }
+    questions = body.questions
+      .map((question) =>
+        typeof question === "string"
+          ? cleanBoutiqueText(question).replace(/\s+/g, " ").trim().slice(0, 80)
+          : "",
+      )
+      .filter(Boolean);
+  }
+
+  try {
+    const missedCall = await upsertBoutiqueMissedCall(boutiqueId, {
+      callId,
+      callerId: req.authUserId,
+      reason,
+      questions,
+    });
+    notifyBoutiqueMissedCallUpdated(boutiqueId);
+    return res.json({ success: true, missedCall });
+  } catch (error) {
+    console.error("Erreur API POST /api/boutiques/:id/missed-calls :", error);
+    return res.status(500).json({ error: "Enregistrement de l'appel manqué impossible" });
+  }
+});
+
+app.get("/api/boutiques/:id/missed-calls", async (req, res) => {
+  const boutiqueId = normalizeBoutiqueId(req.params?.id);
+  if (!RESERVED_BOUTIQUES[boutiqueId]) {
+    return res.status(404).json({ error: "Boutique introuvable" });
+  }
+  const auth = authorizeBoutiqueOwner(req, boutiqueId);
+  if (!auth.ok) {
+    return res.status(auth.status).json({ error: auth.error });
+  }
+
+  try {
+    const { records, unseenCount } = await readBoutiqueMissedCalls(boutiqueId);
+    return res.json({ missedCalls: records.slice(0, 30), unseenCount });
+  } catch (error) {
+    console.error("Erreur API GET /api/boutiques/:id/missed-calls :", error);
+    return res.status(500).json({ error: "Lecture des appels manqués impossible" });
+  }
+});
+
+app.patch("/api/boutiques/:id/missed-calls", async (req, res) => {
+  const boutiqueId = normalizeBoutiqueId(req.params?.id);
+  if (!RESERVED_BOUTIQUES[boutiqueId]) {
+    return res.status(404).json({ error: "Boutique introuvable" });
+  }
+  const auth = authorizeBoutiqueOwner(req, boutiqueId);
+  if (!auth.ok) {
+    return res.status(auth.status).json({ error: auth.error });
+  }
+
+  const body = req.body && typeof req.body === "object" ? req.body : {};
+  const action = String(body.action || "").trim();
+
+  try {
+    if (action === "mark-all-seen") {
+      const updated = await markAllBoutiqueMissedCallsSeen(boutiqueId);
+      notifyBoutiqueMissedCallUpdated(boutiqueId);
+      return res.json({ success: true, action, updated });
+    }
+
+    if (action === "mark-called-back") {
+      const callId = String(body.callId || "").trim();
+      if (!callId) {
+        return res.status(400).json({ error: "callId requis pour mark-called-back" });
+      }
+      const missedCall = await markBoutiqueMissedCallCalledBack(boutiqueId, callId);
+      notifyBoutiqueMissedCallUpdated(boutiqueId);
+      return res.json({ success: true, action, missedCall });
+    }
+
+    return res.status(400).json({ error: "Action invalide" });
+  } catch (error) {
+    console.error("Erreur API PATCH /api/boutiques/:id/missed-calls :", error);
+    return res.status(500).json({ error: "Mise à jour des appels manqués impossible" });
+  }
 });
 
 // =========================================================

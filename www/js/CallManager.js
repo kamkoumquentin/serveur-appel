@@ -2484,6 +2484,18 @@ button, [role="button"] { cursor: pointer; }
     return this.reservedBoutiqueIds.has(normalized) || normalized.startsWith("BOUTIQUE-");
   };
 
+  getActiveAuthToken = () => {
+    if (this.authToken) return String(this.authToken);
+    if (!this.isBoutiqueId(this.activeUserId || this.myId)) {
+      try {
+        return String(localStorage.getItem("app_auth_token") || "");
+      } catch (_) {
+        return "";
+      }
+    }
+    return "";
+  };
+
   generatePersonalId = () => {
     return "ID-" + Math.floor(100000 + Math.random() * 900000);
   };
@@ -3264,6 +3276,22 @@ button, [role="button"] { cursor: pointer; }
           }, 1500);
         }
         break;
+
+      case "boutique-missed-call-updated": {
+        const detail = {
+          boutiqueId: data.boutiqueId ? String(data.boutiqueId).trim().toUpperCase() : null,
+        };
+        try {
+          window.dispatchEvent(new CustomEvent("boutique:missed-call-updated", { detail }));
+        } catch (_) {
+          try {
+            const event = document.createEvent("CustomEvent");
+            event.initCustomEvent("boutique:missed-call-updated", false, false, detail);
+            window.dispatchEvent(event);
+          } catch (_) {}
+        }
+        break;
+      }
 
       case "ice-servers":
         this.handleIceServers(data);

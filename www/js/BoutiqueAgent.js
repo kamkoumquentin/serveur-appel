@@ -84,6 +84,15 @@
           notifyUnavailableEnded();
         });
       } else if (
+        event.data.type === "play-faq" &&
+        !isAnswered &&
+        !isFinished
+      ) {
+        startFaqResponse(String(event.data.faqId || "")).catch((error) => {
+          console.error("Lecture FAQ impossible:", error);
+          notifyResponseEnded();
+        });
+      } else if (
         event.data.type === "question-result" &&
         !isAnswered &&
         !isFinished &&
@@ -179,6 +188,46 @@
           ? "salutation"
           : "repli";
     await playAudio(type, notifyResponseEnded, generation);
+  }
+
+  async function decodeFaqAudio(faqId) {
+    const controller = new AbortController();
+    const timeout = window.setTimeout(() => controller.abort(), 8000);
+    try {
+      const response = await fetch(
+        `${apiBaseUrl}/api/boutique-tts?boutiqueId=${encodeURIComponent(boutiqueId)}&type=faq&faqId=${encodeURIComponent(faqId)}`,
+        { signal: controller.signal, cache: "no-store" },
+      );
+      if (!response.ok) throw new Error(`TTS FAQ HTTP ${response.status}`);
+      return await audioContext.decodeAudioData(await response.arrayBuffer());
+    } finally {
+      window.clearTimeout(timeout);
+    }
+  }
+
+  async function startFaqResponse(faqId) {
+    if (isAnswered || isFinished) return;
+    await stopActivePlayback();
+    if (isAnswered || isFinished) return;
+
+    const generation = ++responseGeneration;
+    if (!faqId) {
+      notifyResponseEnded();
+      return;
+    }
+
+    let audioBuffer = null;
+    try {
+      audioBuffer = await decodeFaqAudio(faqId);
+    } catch (error) {
+      // TTS 503 / FAQ absente : repli non bloquant, on rend la main à l'appelant.
+      console.warn(`FAQ ${faqId} indisponible (repli non bloquant):`, error);
+      if (generation === responseGeneration) notifyResponseEnded();
+      return;
+    }
+    if (isAnswered || isFinished || generation !== responseGeneration) return;
+
+    await playAudio(`faq-${faqId}`, notifyResponseEnded, generation, audioBuffer);
   }
 
   function notifyResponseEnded() {

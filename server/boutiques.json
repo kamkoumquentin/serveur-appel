@@ -17,7 +17,15 @@
       "horaires": "audio/boutique-horaires.wav",
       "adresse": "audio/boutique-adresse.wav",
       "repli": "audio/boutique-repli.wav"
-    }
+    },
+    "faq": [
+      {
+        "id": "faq-livraison",
+        "label": "Livraison",
+        "motsCles": ["livraison", "livrer", "domicile", "expedition"],
+        "reponse": "Nous livrons partout en ville sous 24 heures."
+      }
+    ]
   },
   {
     "id": "BOUTIQUE-LUNE",
@@ -37,6 +45,7 @@
       "horaires": "audio/boutique-horaires.wav",
       "adresse": "audio/boutique-adresse.wav",
       "repli": "audio/boutique-repli.wav"
-    }
+    },
+    "faq": []
   }
 ]

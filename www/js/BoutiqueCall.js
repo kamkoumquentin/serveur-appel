@@ -9,6 +9,7 @@
   const screenBadge = document.getElementById("boutique-screen-badge");
   const callTimer = document.getElementById("boutique-call-timer");
   const interactiveZone = document.getElementById("boutique-interactive-zone");
+  const faqChips = document.getElementById("boutique-faq-chips");
   const hangupButton = document.getElementById("btn-boutique-hangup");
   const keypad = document.getElementById("boutique-keypad");
   const speakButton = document.getElementById("btn-boutique-speak");
@@ -36,6 +37,10 @@
   let isClosingUnavailable = false;
   let unavailableAckResolver = null;
   let nativeVoicesLogged = false;
+  let currentFaq = [];
+  let askedQuestions = [];
+  let humanAnswered = false;
+  const reportedMissedCallIds = new Set();
 
   const INACTIVITY_TIMEOUT_MS = 60000;
   const SALUTATION_FALLBACK_MS = 12000;
@@ -57,6 +62,14 @@
         repli: "Je peux uniquement vous renseigner sur les horaires d'ouverture et l'adresse de la boutique.",
         indisponible: "Votre correspondant est totalement indisponible pour le moment. Il vous rappellera dès que possible. Au revoir.",
       },
+      faq: [
+        {
+          id: "faq-livraison",
+          label: "Livraison",
+          motsCles: ["livraison", "livrer", "domicile", "expedition"],
+          reponse: "Nous livrons partout en ville sous 24 heures.",
+        },
+      ],
     },
     "BOUTIQUE-LUNE": {
       nom: "Boutique Lune",
@@ -67,6 +80,7 @@
         repli: "Je peux uniquement vous renseigner sur les horaires d'ouverture et l'adresse de la boutique.",
         indisponible: "Votre correspondant est totalement indisponible pour le moment. Il vous rappellera dès que possible. Au revoir.",
       },
+      faq: [],
     },
   };
 
@@ -101,6 +115,68 @@
       console.warn("Chargement de la fiche boutique impossible:", error);
       return fallbackNativeBoutiques[boutiqueId] || fallbackNativeBoutiques["BOUTIQUE-SOLEIL"];
     }
+  }
+
+  function normalizeSearchText(value) {
+    return String(value || "")
+      .toLowerCase()
+      .normalize("NFD")
+      .replace(/[\u0300-\u036f]/g, "");
+  }
+
+  function normalizeFaqList(rawFaq) {
+    if (!Array.isArray(rawFaq)) return [];
+    return rawFaq
+      .map((item) => {
+        if (!item || typeof item !== "object") return null;
+        const id = String(item.id || "").trim();
+        const reponse = String(item.reponse || "").trim();
+        if (!id || !reponse) return null;
+        const label = String(item.label || id).trim().slice(0, 40) || id;
+        const motsCles = Array.isArray(item.motsCles)
+          ? item.motsCles.map((keyword) => String(keyword || "").trim()).filter(Boolean)
+          : [];
+        return { id, label, motsCles, reponse };
+      })
+      .filter(Boolean)
+      .slice(0, 5);
+  }
+
+  function findFaqMatch(text) {
+    const normalized = normalizeSearchText(text);
+    if (!normalized) return null;
+    for (const item of currentFaq) {
+      const keywords = Array.isArray(item.motsCles) ? item.motsCles : [];
+      const matched = keywords.some((keyword) => {
+        const cleaned = normalizeSearchText(keyword).trim();
+        return Boolean(cleaned) && normalized.includes(cleaned);
+      });
+      if (matched) return item;
+    }
+    return null;
+  }
+
+  function recordAskedQuestion(value) {
+    const text = String(value || "").replace(/\s+/g, " ").trim().slice(0, 80);
+    if (!text) return;
+    if (askedQuestions.length >= 10) askedQuestions.shift();
+    askedQuestions.push(text);
+  }
+
+  function renderFaqChips(faqList) {
+    if (!faqChips) return;
+    faqChips.replaceChildren();
+    const items = Array.isArray(faqList) ? faqList : [];
+    items.forEach((item) => {
+      if (!item || !item.id || !item.reponse) return;
+      const chip = document.createElement("button");
+      chip.type = "button";
+      chip.className = "boutique-faq-chip";
+      chip.dataset.faqId = item.id;
+      chip.textContent = item.label || item.id;
+      faqChips.appendChild(chip);
+    });
+    faqChips.hidden = faqChips.children.length === 0;
   }
 
   async function logFrenchTtsVoices() {
@@ -140,7 +216,80 @@
       try {
         window.TTS.stop();
       } catch (_) {}
+  }
+
+  async function reportMissedCallOnce(reason) {
+    if (!callId || humanAnswered) return;
+    if (reportedMissedCallIds.has(callId)) return;
+    const manager = window.callManager;
+    const token = manager && typeof manager.getActiveAuthToken === "function"
+      ? String(manager.getActiveAuthToken() || "")
+      : manager && manager.authToken
+        ? String(manager.authToken)
+        : "";
+    if (!token) {
+      console.warn("Signalement de l'appel manqué impossible : jeton absent");
+      return;
     }
+    reportedMissedCallIds.add(callId);
+    const callerId = manager && (manager.myId || manager.activeUserId)
+      ? String(manager.myId || manager.activeUserId)
+      : "";
+    try {
+      const response = await fetch(
+        `${apiBaseUrl}/api/boutiques/${encodeURIComponent(currentBoutiqueId)}/missed-calls`,
+        {
+          method: "POST",
+          keepalive: true,
+          headers: {
+            "Content-Type": "application/json",
+            "Authorization": `Bearer ${token}`,
+            "X-Auth-Token": token,
+            "X-User-Id": callerId,
+          },
+          body: JSON.stringify({
+            callId,
+            reason,
+            questions: askedQuestions.slice(0, 10),
+          }),
+        },
+      );
+      if (!response.ok) {
+        console.warn(`Signalement de l'appel manqué refusé (HTTP ${response.status})`);
+      }
+    } catch (error) {
+      console.warn("Signalement de l'appel manqué impossible:", error);
+    }
+  }
+
+  function respondWithFaq(faqItem, displayLabel) {
+    if (!faqItem || !faqItem.reponse) return;
+    if (aminaAnswered || noticeEnded || isClosingUnavailable) return;
+    recordAskedQuestion(faqItem.label || displayLabel || faqItem.id);
+    if (contact) {
+      contact.textContent = displayLabel || faqItem.label || "Question";
+      contact.hidden = false;
+    }
+    stopInactivityTimer();
+    if (nativeMode) {
+      stopRecognition();
+      disableSpeakButton();
+      speakLocalTts(faqItem.reponse).finally(() => {
+        if (!noticeEnded && !callCancelled && !isClosingUnavailable) {
+          startInactivityTimer();
+        }
+      });
+      return;
+    }
+    stopRecognition();
+    updateSpeakButton();
+    if (answerChannel) {
+      contact.textContent = displayLabel || faqItem.label || "Question";
+      contact.hidden = false;
+      answerChannel.postMessage({ type: "play-faq", faqId: faqItem.id, callId });
+      startInactivityTimer();
+    }
+  }
 
   function clearInactivityTimer() {
     if (inactivityTimer !== null) {
@@ -158,6 +307,9 @@
     clearInactivityTimer();
     inactivityTimer = window.setTimeout(() => {
       inactivityTimer = null;
+      if (!humanAnswered) {
+        reportMissedCallOnce("inactivity_60s");
+      }
       triggerUnavailableClosure().catch((error) =>
         console.error("Clôture pour indisponibilité impossible:", error)
       );
@@ -185,6 +337,11 @@
   function setQuestionControlsDisabled(disabled) {
     if (keypad) {
       keypad.querySelectorAll("button").forEach((button) => {
+        button.disabled = disabled;
+      });
+    }
+    if (faqChips) {
+      faqChips.querySelectorAll("button").forEach((button) => {
         button.disabled = disabled;
       });
     }
@@ -371,10 +528,15 @@
     noticeStarted = false;
     noticeEnded = false;
     aminaAnswered = false;
+    humanAnswered = false;
+    askedQuestions = [];
+    currentFaq = [];
+    renderFaqChips([]);
     callCancelled = false;
     nativeMode = hasNativeTts();
     isClosingUnavailable = false;
     salutationCompleted = false;
+    callId = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
     clearInactivityTimer();
     clearSalutationFallback();
     if (unavailableAckResolver) {
@@ -387,6 +549,8 @@
 
     try {
       const boutique = await fetchBoutique(normalizedBoutiqueId);
+      currentFaq = normalizeFaqList(boutique?.faq);
+      renderFaqChips(currentFaq);
       showBoutiqueScreen(boutique);
       hangupButton.hidden = false;
       const fallbackTexts = fallbackNativeBoutiques[normalizedBoutiqueId]?.textes || {};
@@ -412,7 +576,6 @@
         throw new Error("Connectez-vous au serveur local avant l'appel boutique.");
       }
 
-      callId = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
       openAgentHost();
       answerChannel = new BroadcastChannel(`boutique-${callId}`);
       answerChannel.onmessage = (event) => {
@@ -536,6 +699,19 @@
   keypad.addEventListener("click", (event) => {
     const target = event.target.closest("button[data-response]");
     if (!target || noticeEnded || aminaAnswered || isClosingUnavailable) return;
+    const keypadText = (
+      target.querySelector("span")?.textContent ||
+      target.dataset.label ||
+      target.textContent ||
+      ""
+    ).trim();
+    const faqItem = findFaqMatch(target.dataset.label || keypadText) ||
+      findFaqMatch(keypadText);
+    if (faqItem) {
+      respondWithFaq(faqItem, target.dataset.label || keypadText);
+      return;
+    }
+    recordAskedQuestion(keypadText);
     if (nativeMode) {
       const type = target.dataset.response === "hours"
         ? "horaires"
@@ -563,8 +739,22 @@
     startInactivityTimer();
   });
 
+  if (faqChips) {
+    faqChips.addEventListener("click", (event) => {
+      const chip = event.target.closest("button[data-faq-id]");
+      if (!chip || noticeEnded || aminaAnswered || isClosingUnavailable) return;
+      const faqId = chip.dataset.faqId;
+      const faqItem = currentFaq.find((item) => item.id === faqId);
+      if (!faqItem) return;
+      respondWithFaq(faqItem, faqItem.label || chip.textContent || faqItem.id);
+    });
+  }
+
   async function hangupBoutique() {
     if (isClosingUnavailable) return;
+    if (!humanAnswered) {
+      reportMissedCallOnce("caller_hangup");
+    }
     callCancelled = true;
     noticeEnded = true;
     clearInactivityTimer();
@@ -650,6 +840,7 @@
 
   async function stopBoutiqueForHumanTakeover() {
     if (isClosingUnavailable || noticeEnded) return;
+    humanAnswered = true;
     noticeEnded = true;
     callCancelled = true;
     clearInactivityTimer();
@@ -738,6 +929,7 @@
 
   function showBoutiqueInteractive() {
     interactiveZone.hidden = false;
+    if (faqChips) faqChips.hidden = faqChips.children.length === 0;
     keypad.hidden = false;
     speakButton.hidden = false;
     updateSpeakButton();
@@ -881,10 +1073,15 @@
     contact.textContent = phrase;
     contact.hidden = false;
 
-    const normalized = phrase
-      .toLowerCase()
-      .normalize("NFD")
-      .replace(/[\u0300-\u036f]/g, "");
+    const faqItem = findFaqMatch(phrase);
+    if (faqItem) {
+      stopRecognition();
+      updateSpeakButton();
+      respondWithFaq(faqItem, phrase);
+      return;
+    }
+    recordAskedQuestion(phrase);
+    const normalized = normalizeSearchText(phrase);
     const response = ["ouvert", "horaire", "heure"].some((keyword) => normalized.includes(keyword))
       ? "hours"
       : normalized.includes("adresse") || /\bou\b/.test(normalized)

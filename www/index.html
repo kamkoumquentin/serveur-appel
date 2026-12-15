@@ -16,9 +16,15 @@
     #btn-boutique-speak[hidden],
     #btn-boutique-hangup[hidden],
     #btn-boutique-messages[hidden],
+    #btn-boutique-missed-calls[hidden],
+    #badge-missed-calls[hidden],
+    #btn-identify-user[hidden],
+    #boutique-identify-select[hidden],
     #btn-disconnect-boutique[hidden],
     #identify-status-message[hidden],
-    #boutique-messages-modal[hidden] {
+    #boutique-messages-modal[hidden],
+    #boutique-missed-calls-modal[hidden],
+    #boutique-faq-chips[hidden] {
       display: none;
     }
 
@@ -124,6 +130,38 @@
       width: 100%;
       gap: 14px;
       justify-items: center;
+    }
+
+    #boutique-faq-chips {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: center;
+      gap: 8px;
+      width: 100%;
+    }
+
+    .boutique-faq-chip {
+      min-height: 38px;
+      padding: 8px 14px;
+      border: 1px solid rgba(125, 211, 252, .45);
+      border-radius: 999px;
+      background: rgba(14, 165, 233, .16);
+      color: #e0f2fe;
+      cursor: pointer;
+      font: inherit;
+      font-size: 13px;
+      font-weight: 650;
+      -webkit-tap-highlight-color: transparent;
+    }
+
+    .boutique-faq-chip:active {
+      transform: scale(.96);
+      filter: brightness(.92);
+    }
+
+    .boutique-faq-chip:disabled {
+      opacity: .5;
+      cursor: default;
     }
 
     #boutique-keypad {
@@ -296,7 +334,40 @@
       white-space: nowrap;
     }
 
+    .boutique-messages-actions {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 10px;
+    }
+
+    #btn-boutique-missed-calls {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      white-space: nowrap;
+    }
+
+    #badge-missed-calls {
+      display: inline-grid;
+      min-width: 20px;
+      height: 20px;
+      padding: 0 6px;
+      place-items: center;
+      border-radius: 999px;
+      background: #ef4444;
+      color: #ffffff;
+      font-size: 11px;
+      font-weight: 750;
+      line-height: 1;
+      font-variant-numeric: tabular-nums;
+    }
+
     body.boutique-messages-open {
+      overflow: hidden;
+    }
+
+    body.boutique-missed-open {
       overflow: hidden;
     }
 
@@ -474,17 +545,255 @@
     .boutique-messages-voice select:focus-visible,
     .boutique-message-field textarea:focus-visible,
     .boutique-messages-close:focus-visible,
-    #btn-boutique-messages:focus-visible {
+    #btn-boutique-messages:focus-visible,
+    #btn-boutique-missed-calls:focus-visible,
+    .boutique-faq-field input:focus-visible,
+    .boutique-faq-field textarea:focus-visible,
+    .boutique-faq-chip:focus-visible {
       outline: 3px solid #7ab7ff;
       outline-offset: 2px;
     }
 
+    .boutique-faq-section {
+      display: grid;
+      gap: 12px;
+      padding-top: 4px;
+      border-top: 1px solid rgba(148, 163, 184, .16);
+    }
+
+    .boutique-faq-section h3 {
+      margin: 0;
+      color: #ffffff;
+      font-size: 16px;
+    }
+
+    .boutique-faq-hint {
+      margin: 0;
+      color: #94a3b8;
+      font-size: 12px;
+      line-height: 1.45;
+    }
+
+    .boutique-faq-list {
+      display: grid;
+      gap: 12px;
+    }
+
+    .boutique-faq-item {
+      display: grid;
+      gap: 10px;
+      padding: 14px;
+      border: 1px solid rgba(148, 163, 184, .22);
+      border-radius: 16px;
+      background: rgba(15, 23, 42, .65);
+    }
+
+    .boutique-faq-item-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+    }
+
+    .boutique-faq-item-head strong {
+      color: #e2e8f0;
+      font-size: 13px;
+    }
+
+    .boutique-faq-remove {
+      border: 0;
+      background: transparent;
+      color: #fca5a5;
+      cursor: pointer;
+      font: inherit;
+      font-size: 12px;
+      font-weight: 650;
+    }
+
+    .boutique-faq-field {
+      display: grid;
+      gap: 6px;
+      color: #cbd5e1;
+      font-size: 12px;
+      font-weight: 650;
+    }
+
+    .boutique-faq-field input,
+    .boutique-faq-field textarea {
+      width: 100%;
+      box-sizing: border-box;
+      border: 1px solid rgba(148, 163, 184, .32);
+      border-radius: 12px;
+      background: #111c30;
+      color: #e2e8f0;
+      font: inherit;
+      font-size: 14px;
+      padding: 10px 12px;
+    }
+
+    .boutique-faq-field textarea {
+      min-height: 72px;
+      line-height: 1.45;
+      resize: vertical;
+    }
+
+    .boutique-faq-field .boutique-message-head label {
+      color: #cbd5e1;
+      font-size: 12px;
+      font-weight: 650;
+    }
+
+    .boutique-faq-actions {
+      display: flex;
+      justify-content: flex-end;
+    }
+
+    .boutique-faq-add {
+      justify-self: start;
+    }
+
+    #boutique-missed-calls-modal {
+      position: fixed;
+      inset: 0;
+      z-index: 10055;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 16px;
+    }
+
+    .boutique-missed-backdrop {
+      position: absolute;
+      inset: 0;
+      background: rgba(2, 6, 23, .72);
+      backdrop-filter: blur(3px);
+    }
+
+    .boutique-missed-card {
+      position: relative;
+      display: flex;
+      width: min(100%, 620px);
+      max-height: calc(100vh - 32px);
+      flex-direction: column;
+      overflow-y: auto;
+      overscroll-behavior: contain;
+      border: 1px solid rgba(148, 163, 184, .28);
+      border-radius: 22px;
+      background: #0f172a;
+      color: #e2e8f0;
+      box-shadow: 0 24px 64px rgba(2, 6, 23, .55);
+    }
+
+    .boutique-missed-head {
+      display: flex;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 20px 22px 14px;
+      border-bottom: 1px solid rgba(148, 163, 184, .16);
+    }
+
+    .boutique-missed-head h2 {
+      margin: 2px 0 0;
+      color: #ffffff;
+      font-size: 21px;
+      letter-spacing: -.02em;
+    }
+
+    .boutique-missed-body {
+      display: grid;
+      gap: 12px;
+      padding: 18px 22px 22px;
+    }
+
+    .boutique-missed-toolbar {
+      display: flex;
+      justify-content: flex-end;
+    }
+
+    .boutique-missed-list {
+      display: grid;
+      gap: 10px;
+    }
+
+    .boutique-missed-empty {
+      margin: 0;
+      color: #94a3b8;
+      font-size: 13px;
+    }
+
+    .boutique-missed-item {
+      display: grid;
+      gap: 8px;
+      padding: 14px;
+      border: 1px solid rgba(148, 163, 184, .22);
+      border-radius: 16px;
+      background: rgba(15, 23, 42, .65);
+    }
+
+    .boutique-missed-meta {
+      display: flex;
+      justify-content: space-between;
+      gap: 10px;
+      flex-wrap: wrap;
+      color: #94a3b8;
+      font-size: 12px;
+    }
+
+    .boutique-missed-caller {
+      color: #e2e8f0;
+      font-size: 15px;
+      font-weight: 700;
+      overflow-wrap: anywhere;
+    }
+
+    .boutique-missed-reason {
+      color: #cbd5e1;
+      font-size: 13px;
+    }
+
+    .boutique-missed-questions {
+      margin: 0;
+      padding-left: 18px;
+      color: #cbd5e1;
+      font-size: 13px;
+      line-height: 1.45;
+    }
+
+    .boutique-missed-status {
+      font-size: 12px;
+      font-weight: 650;
+    }
+
+    .boutique-missed-status.is-called-back {
+      color: #6ee7b7;
+    }
+
+    .boutique-missed-status.is-pending {
+      color: #fcd34d;
+    }
+
+    .boutique-missed-item-foot {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 10px;
+      flex-wrap: wrap;
+    }
+
+    .boutique-missed-callback {
+      min-height: 38px;
+      padding: 6px 16px;
+      font-size: 13px;
+    }
+
     @media (max-width: 560px) {
-      #boutique-messages-modal {
+      #boutique-messages-modal,
+      #boutique-missed-calls-modal {
         padding: 0;
       }
 
-      .boutique-messages-card {
+      .boutique-messages-card,
+      .boutique-missed-card {
         width: 100%;
         max-height: 100vh;
         border-radius: 0;
@@ -492,7 +801,9 @@
 
       .boutique-messages-head,
       .boutique-messages-body,
-      .boutique-messages-foot {
+      .boutique-messages-foot,
+      .boutique-missed-head,
+      .boutique-missed-body {
         padding-left: 16px;
         padding-right: 16px;
       }
@@ -550,13 +861,13 @@
     <section class="card" aria-label="Connexion boutique"><div><p class="eyebrow">Boutique</p><label class="sr-only" for="boutique-identify-select">Choisir une boutique</label><select id="boutique-identify-select"><option value="">-- Choisir une boutique --</option></select><div class="boutique-identify-actions"><button id="btn-identify-user" class="btn btn-primary" type="button">Se connecter</button><button id="btn-disconnect-boutique" class="btn btn-secondary" type="button" hidden>D&eacute;connecter la boutique</button></div><p id="identify-status-message" role="status" aria-live="polite" hidden></p></div></section>
     <section class="card boutique-messages-entry" aria-label="Messages vocaux de la boutique">
       <div><p class="eyebrow">Boutique connect&eacute;e</p><h2>Personnaliser l'accueil t&eacute;l&eacute;phonique</h2></div>
-      <button id="btn-boutique-messages" class="btn btn-secondary" type="button" hidden><i class="fa-solid fa-microphone-lines"></i> Mes messages vocaux</button>
+      <div class="boutique-messages-actions">
+        <button id="btn-boutique-messages" class="btn btn-secondary" type="button" hidden><i class="fa-solid fa-microphone-lines"></i> Mes messages vocaux</button>
+        <button id="btn-boutique-missed-calls" class="btn btn-secondary" type="button" hidden><i class="fa-solid fa-phone-missed"></i> Appels manqu&eacute;s <span id="badge-missed-calls" hidden>0</span></button>
+      </div>
     </section>
     <section class="card call-card"><div><p class="eyebrow">Communication directe</p><h2>Appeler</h2></div><label class="sr-only" for="target-id-input">Identifiant &agrave; appeler</label><input type="text" id="target-id-input" placeholder="Saisir un identifiant" autocomplete="off"/><div class="actions"><button id="btn-call" class="btn btn-primary" type="button" onclick="makeCall()"><i class="fa-solid fa-phone"></i> Audio</button><button id="btn-video-call" class="btn btn-secondary" type="button" onclick="makeVideoCall()"><i class="fa-solid fa-video"></i> Vid&eacute;o</button></div></section>
     <section class="meeting-home-section"><div><p class="eyebrow">&Eacute;changez &agrave; plusieurs</p><h2>R&eacute;unions</h2></div><div class="meeting-home-grid"><button id="btn-meeting-instant" class="meeting-home-action" type="button" onclick="startInstantMeeting()"><i class="fa-solid fa-video"></i><span>Nouvelle r&eacute;union</span><small>D&eacute;marrer tout de suite</small></button><button id="btn-meeting-join" class="meeting-home-action" type="button" onclick="showMeetingJoinView()"><i class="fa-solid fa-keyboard"></i><span>Rejoindre avec un code</span><small>Entrer dans une r&eacute;union</small></button><button id="btn-meeting-create" class="meeting-home-action" type="button" onclick="showMeetingCreateView()"><i class="fa-solid fa-calendar-plus"></i><span>Planifier</span><small>Cr&eacute;er un rendez-vous</small></button></div></section>
-    <section class="Meeting_config"><p><label>liste des reunion </label><br><label>reunion en cours</label><label>reunions fermee</label></p></section>
-  </main>
-
   <div id="boutique-call-screen" hidden aria-hidden="true">
     <div class="boutique-call-shell">
       <header class="boutique-screen-header">
@@ -571,6 +882,7 @@
       </div>
 
       <div id="boutique-interactive-zone" hidden>
+        <div id="boutique-faq-chips" hidden></div>
         <div id="boutique-keypad" hidden>
           <button type="button" data-response="hours" data-label="Touche 1 : Horaires"><strong>1</strong><span>Horaires</span></button>
           <button type="button" data-response="address" data-label="Touche 2 : Adresse"><strong>2</strong><span>Adresse</span></button>
@@ -643,6 +955,15 @@
           <button type="button" class="btn btn-secondary boutique-preview-btn" data-boutique-preview="indisponible">Écouter</button>
         </div>
 
+        <section class="boutique-faq-section" aria-labelledby="boutique-faq-title">
+          <div>
+            <h3 id="boutique-faq-title">Questions-réponses personnalisées (max 5)</h3>
+            <p class="boutique-faq-hint">Ces questions s'affichent en boutons pendant l'appel et sont aussi reconnues à la voix grâce aux mots-clés.</p>
+          </div>
+          <div id="boutique-faq-list" class="boutique-faq-list"></div>
+          <button type="button" id="boutique-faq-add" class="btn btn-secondary boutique-faq-add">+ Ajouter une question</button>
+        </section>
+
         <p id="boutique-messages-status" class="boutique-messages-status" role="status" aria-live="polite"></p>
       </div>
 
@@ -650,6 +971,26 @@
         <button type="button" id="boutique-messages-save" class="btn btn-primary">Enregistrer</button>
         <button type="button" class="btn btn-secondary" data-boutique-messages-close>Fermer</button>
       </footer>
+    </div>
+  </div>
+
+  <div id="boutique-missed-calls-modal" hidden aria-hidden="true" role="dialog" aria-modal="true" aria-labelledby="boutique-missed-calls-title">
+    <div class="boutique-missed-backdrop" data-boutique-missed-close></div>
+    <div class="boutique-missed-card" role="document">
+      <header class="boutique-missed-head">
+        <div>
+          <p class="eyebrow">Boutique</p>
+          <h2 id="boutique-missed-calls-title">Appels manqués</h2>
+        </div>
+        <button type="button" class="boutique-messages-close" data-boutique-missed-close aria-label="Fermer">&times;</button>
+      </header>
+      <div class="boutique-missed-body">
+        <div class="boutique-missed-toolbar">
+          <button type="button" id="btn-boutique-missed-refresh" class="btn btn-secondary">Actualiser</button>
+        </div>
+        <p id="boutique-missed-status" class="boutique-messages-status" role="status" aria-live="polite"></p>
+        <div id="boutique-missed-list" class="boutique-missed-list"></div>
+      </div>
     </div>
   </div>
 
@@ -667,6 +1008,7 @@
   <script src="js/boutiques.js"></script>
   <script src="js/BoutiqueCall.js"></script>
   <script src="js/BoutiqueSettings.js"></script>
+  <script src="js/BoutiqueMissedCalls.js"></script>
   <!-- Extensions pour les réunions planifiées -->
   <script src="js/Meetings.js"></script>
   <script>
@@ -685,6 +1027,7 @@
 
     let identifyAttempt = 0;
     let identifyTimeout = null;
+    let boutiqueSessionActive = false;
 
     function setIdentifyStatus(message, tone) {
       if (!identifyStatusMessage) return;
@@ -695,6 +1038,39 @@
       } else {
         delete identifyStatusMessage.dataset.tone;
       }
+    }
+
+    function setElementVisibility(element, visible) {
+      if (!element) return;
+      element.hidden = !visible;
+      element.style.display = visible ? "" : "none";
+    }
+
+    function showConnectedBoutiqueUI(boutiqueId) {
+      boutiqueSessionActive = true;
+      setElementVisibility(connectBoutiqueButton, false);
+      if (connectBoutiqueButton) connectBoutiqueButton.disabled = true;
+      if (boutiqueIdentifySelect) {
+        if (boutiqueId) boutiqueIdentifySelect.value = boutiqueId;
+        boutiqueIdentifySelect.disabled = true;
+        setElementVisibility(boutiqueIdentifySelect, false);
+      }
+      setElementVisibility(disconnectBoutiqueButton, true);
+      if (disconnectBoutiqueButton) disconnectBoutiqueButton.disabled = false;
+    }
+
+    function showDisconnectedIdentityUI(options = {}) {
+      const resetSelection = options.resetSelection !== false;
+      boutiqueSessionActive = false;
+      setElementVisibility(connectBoutiqueButton, true);
+      if (connectBoutiqueButton) connectBoutiqueButton.disabled = false;
+      if (boutiqueIdentifySelect) {
+        setElementVisibility(boutiqueIdentifySelect, true);
+        boutiqueIdentifySelect.disabled = false;
+        if (resetSelection) boutiqueIdentifySelect.value = "";
+      }
+      setElementVisibility(disconnectBoutiqueButton, false);
+      if (disconnectBoutiqueButton) disconnectBoutiqueButton.disabled = false;
     }
 
     function waitForReconnect(ms) {
@@ -745,6 +1121,7 @@
 
         boutiqueIdentifySelect.replaceChildren(...options);
         if (
+          !boutiqueSessionActive &&
           previousValue &&
           Array.from(boutiqueIdentifySelect.options).some((option) => option.value === previousValue)
         ) {
@@ -757,7 +1134,7 @@
           "error",
         );
       } finally {
-        boutiqueIdentifySelect.disabled = false;
+        boutiqueIdentifySelect.disabled = boutiqueSessionActive;
       }
     }
 
@@ -783,6 +1160,7 @@
       window.clearTimeout(identifyTimeout);
 
       connectBoutiqueButton.disabled = true;
+      if (boutiqueIdentifySelect) boutiqueIdentifySelect.disabled = true;
       disconnectBoutiqueButton.disabled = true;
       setIdentifyStatus("Connexion en cours...", "info");
 
@@ -809,34 +1187,30 @@
         // du message serveur `registered` (événement callmanager:registered).
         identifyTimeout = window.setTimeout(() => {
           if (attempt !== identifyAttempt) return;
-          if (identifyStatusMessage && identifyStatusMessage.dataset.tone === "info") {
-            setIdentifyStatus(
-              "Connexion non confirmée par le serveur. Vérifiez votre connexion puis réessayez.",
-              "error",
-            );
-            connectBoutiqueButton.disabled = false;
-            disconnectBoutiqueButton.disabled = false;
-          }
+          setIdentifyStatus(
+            "Connexion non confirmée par le serveur. Vérifiez votre connexion puis réessayez.",
+            "error",
+          );
+          showDisconnectedIdentityUI({ resetSelection: false });
         }, 12000);
       } catch (error) {
         if (attempt === identifyAttempt) {
           setIdentifyStatus(`Connexion impossible : ${error.message || error}`, "error");
+          showDisconnectedIdentityUI({ resetSelection: false });
         }
-        connectBoutiqueButton.disabled = false;
-        disconnectBoutiqueButton.disabled = false;
       }
     }
 
     async function disconnectBoutiqueSession() {
       if (!window.callManager || typeof window.callManager.usePersonalIdentity !== "function") {
+        showDisconnectedIdentityUI();
         setIdentifyStatus("Impossible de revenir à l'identifiant personnel.", "error");
         return;
       }
 
       const attempt = ++identifyAttempt;
       window.clearTimeout(identifyTimeout);
-      connectBoutiqueButton.disabled = true;
-      disconnectBoutiqueButton.disabled = true;
+      showDisconnectedIdentityUI();
       setIdentifyStatus("Déconnexion de la boutique en cours...", "info");
 
       try {
@@ -852,14 +1226,11 @@
 
         identifyTimeout = window.setTimeout(() => {
           if (attempt !== identifyAttempt) return;
-          if (identifyStatusMessage && identifyStatusMessage.dataset.tone === "info") {
-            setIdentifyStatus(
-              "Retour à l'identifiant personnel non confirmé par le serveur. Vérifiez votre connexion.",
-              "error",
-            );
-            connectBoutiqueButton.disabled = false;
-            disconnectBoutiqueButton.disabled = false;
-          }
+          setIdentifyStatus(
+            "Retour à l'identifiant personnel non confirmé par le serveur. Vérifiez votre connexion.",
+            "error",
+          );
+          showDisconnectedIdentityUI();
         }, 12000);
       } catch (error) {
         if (attempt === identifyAttempt) {
@@ -867,9 +1238,8 @@
             `Retour à l'identifiant personnel impossible : ${error.message || error}`,
             "error",
           );
+          showDisconnectedIdentityUI();
         }
-        connectBoutiqueButton.disabled = false;
-        disconnectBoutiqueButton.disabled = false;
       }
     }
 
@@ -877,25 +1247,24 @@
       const detail = event.detail || {};
       ++identifyAttempt;
       window.clearTimeout(identifyTimeout);
-      connectBoutiqueButton.disabled = false;
-      disconnectBoutiqueButton.disabled = false;
 
       if (detail.isBoutique) {
-        if (boutiqueIdentifySelect) boutiqueIdentifySelect.value = detail.boutiqueId || "";
-        disconnectBoutiqueButton.hidden = false;
+        showConnectedBoutiqueUI(detail.boutiqueId);
         setIdentifyStatus(
           `Connexion réussie — connecté en tant que ${detail.boutiqueNom || detail.boutiqueId} (${detail.boutiqueId})`,
           "success",
         );
       } else if (detail.reason === "boutique-logout") {
-        if (boutiqueIdentifySelect) boutiqueIdentifySelect.value = "";
-        disconnectBoutiqueButton.hidden = true;
+        showDisconnectedIdentityUI();
         setIdentifyStatus(
           `Déconnecté de la boutique. Retour à l'identifiant personnel ${detail.userId}.`,
           "success",
         );
       } else {
-        disconnectBoutiqueButton.hidden = true;
+        showDisconnectedIdentityUI();
+        if (identifyStatusMessage && identifyStatusMessage.dataset.tone === "info") {
+          setIdentifyStatus("", "");
+        }
       }
     });
 
@@ -905,18 +1274,8 @@
         : "inscription refusée par le serveur";
       ++identifyAttempt;
       window.clearTimeout(identifyTimeout);
-      connectBoutiqueButton.disabled = false;
-      disconnectBoutiqueButton.disabled = false;
+      showDisconnectedIdentityUI({ resetSelection: false });
       setIdentifyStatus(`Connexion refusée : ${reason}`, "error");
-
-      const manager = window.callManager;
-      if (
-        manager &&
-        typeof manager.isBoutiqueId === "function" &&
-        manager.isBoutiqueId(manager.activeUserId)
-      ) {
-        disconnectBoutiqueButton.hidden = false;
-      }
     });
 
     if (boutiqueIdentifySelect) {
@@ -931,6 +1290,7 @@
     connectBoutiqueButton.addEventListener("click", connectSelectedBoutique);
     disconnectBoutiqueButton.addEventListener("click", disconnectBoutiqueSession);
 
+    showDisconnectedIdentityUI();
     loadBoutiqueOptions();
   </script>
 </body>

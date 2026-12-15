@@ -16,6 +16,11 @@
   const ALLOWED_VOICES = ["fr-FR-DeniseNeural", "fr-FR-HenriNeural"];
   const DEFAULT_VOICE = "fr-FR-DeniseNeural";
   const MAX_LENGTH = 300;
+  const FAQ_MAX_ITEMS = 5;
+  const FAQ_LABEL_MAX_LENGTH = 40;
+  const FAQ_KEYWORDS_MAX_ITEMS = 8;
+  const FAQ_KEYWORD_MAX_LENGTH = 30;
+  const FAQ_ANSWER_MAX_LENGTH = 300;
   const CATALOG_TTL_MS = 60000;
   const apiBaseUrl = (() => {
     try {
@@ -35,6 +40,7 @@
   let previewSeq = 0;
   let lastFocus = null;
   let identitySnapshot = "";
+  let faqDraft = [];
 
   function byId(id) {
     return document.getElementById(id);
@@ -57,8 +63,12 @@
   }
 
   function getAuthToken() {
-    if (window.callManager && window.callManager.authToken) {
-      return String(window.callManager.authToken);
+    const manager = window.callManager;
+    if (manager && typeof manager.getActiveAuthToken === "function") {
+      return String(manager.getActiveAuthToken() || "");
+    }
+    if (manager && manager.authToken) {
+      return String(manager.authToken);
     }
     return String(localStorage.getItem("app_auth_token") || "");
   }
@@ -178,6 +188,19 @@
       textarea.value = typeof textes[key] === "string" ? textes[key] : "";
     });
     updateAllCounters();
+
+    faqDraft = (Array.isArray(boutique.faq) ? boutique.faq : [])
+      .filter((item) => item && typeof item === "object")
+      .slice(0, FAQ_MAX_ITEMS)
+      .map((item) => ({
+        id: typeof item.id === "string" ? item.id.trim() : "",
+        label: typeof item.label === "string" ? item.label : "",
+        motsClesText: Array.isArray(item.motsCles)
+          ? item.motsCles.map((keyword) => String(keyword || "").trim()).filter(Boolean).join(", ")
+          : "",
+        reponse: typeof item.reponse === "string" ? item.reponse : "",
+      }));
+    renderFaqEditor();
   }
 
   async function openModal() {
@@ -244,17 +267,16 @@
     lastFocus = null;
   }
 
-  async function previewText(key) {
-    const textarea = dom.textareas[key];
-    const text = String(textarea && textarea.value || "").trim();
+  async function previewTextValue(rawText, label, focusElement) {
+    const text = String(rawText || "").trim();
     if (!text) {
-      setStatus(`${TEXT_LABELS[key]} : saisissez un texte avant d'écouter.`, "error");
-      if (textarea) textarea.focus();
+      setStatus(`${label} : saisissez un texte avant d'écouter.`, "error");
+      if (focusElement) focusElement.focus();
       return;
     }
     if (text.length > MAX_LENGTH) {
-      setStatus(`${TEXT_LABELS[key]} : ${MAX_LENGTH} caractères maximum.`, "error");
-      if (textarea) textarea.focus();
+      setStatus(`${label} : ${MAX_LENGTH} caractères maximum.`, "error");
+      if (focusElement) focusElement.focus();
       return;
     }
 
@@ -341,6 +363,167 @@
     }
   }
 
+  function previewText(key) {
+    const textarea = dom.textareas[key];
+    return previewTextValue(textarea && textarea.value, TEXT_LABELS[key], textarea);
+  }
+
+  function previewFaqResponse(entry, focusElement) {
+    return previewTextValue(entry && entry.reponse, "Réponse vocale", focusElement);
+  }
+
+  function renderFaqEditor() {
+    if (!dom.faqList) return;
+    dom.faqList.replaceChildren();
+
+    faqDraft.forEach((entry, index) => {
+      const card = document.createElement("div");
+      card.className = "boutique-faq-item";
+      card.dataset.faqIndex = String(index);
+
+      const header = document.createElement("div");
+      header.className = "boutique-faq-item-head";
+      const title = document.createElement("strong");
+      title.textContent = `Question ${index + 1}`;
+      const removeBtn = document.createElement("button");
+      removeBtn.type = "button";
+      removeBtn.className = "boutique-faq-remove";
+      removeBtn.textContent = "Supprimer";
+      removeBtn.addEventListener("click", () => {
+        stopPreview();
+        faqDraft.splice(index, 1);
+        renderFaqEditor();
+      });
+      header.append(title, removeBtn);
+
+      const labelField = document.createElement("label");
+      labelField.className = "boutique-faq-field";
+      const labelTitle = document.createElement("span");
+      labelTitle.textContent = "Bouton / Titre (max 40)";
+      const labelInput = document.createElement("input");
+      labelInput.type = "text";
+      labelInput.maxLength = FAQ_LABEL_MAX_LENGTH;
+      labelInput.value = entry.label;
+      labelInput.placeholder = "Ex. Livraison";
+      labelInput.addEventListener("input", () => {
+        entry.label = labelInput.value;
+      });
+      labelField.append(labelTitle, labelInput);
+
+      const keywordsField = document.createElement("label");
+      keywordsField.className = "boutique-faq-field";
+      const keywordsTitle = document.createElement("span");
+      keywordsTitle.textContent = "Mots-clés séparés par des virgules";
+      const keywordsInput = document.createElement("input");
+      keywordsInput.type = "text";
+      keywordsInput.value = entry.motsClesText;
+      keywordsInput.placeholder = "Ex. livraison, livrer, domicile";
+      keywordsInput.addEventListener("input", () => {
+        entry.motsClesText = keywordsInput.value;
+      });
+      keywordsField.append(keywordsTitle, keywordsInput);
+
+      const answerField = document.createElement("div");
+      answerField.className = "boutique-faq-field";
+      const answerHead = document.createElement("div");
+      answerHead.className = "boutique-message-head";
+      const answerLabel = document.createElement("label");
+      const answerId = `boutique-faq-reponse-${index}`;
+      answerLabel.htmlFor = answerId;
+      answerLabel.textContent = "Réponse vocale (max 300)";
+      const counter = document.createElement("span");
+      counter.className = "boutique-message-count";
+      counter.textContent = `${entry.reponse.length} / ${MAX_LENGTH}`;
+      answerHead.append(answerLabel, counter);
+      const answerInput = document.createElement("textarea");
+      answerInput.id = answerId;
+      answerInput.rows = 3;
+      answerInput.maxLength = FAQ_ANSWER_MAX_LENGTH;
+      answerInput.value = entry.reponse;
+      answerInput.placeholder = "Réponse lue à voix haute";
+      answerInput.addEventListener("input", () => {
+        entry.reponse = answerInput.value;
+        counter.textContent = `${answerInput.value.length} / ${MAX_LENGTH}`;
+      });
+      answerField.append(answerHead, answerInput);
+
+      const actions = document.createElement("div");
+      actions.className = "boutique-faq-actions";
+      const listenBtn = document.createElement("button");
+      listenBtn.type = "button";
+      listenBtn.className = "btn btn-secondary boutique-preview-btn";
+      listenBtn.textContent = "Écouter";
+      listenBtn.addEventListener("click", () => {
+        previewFaqResponse(entry, answerInput);
+      });
+      actions.appendChild(listenBtn);
+
+      card.append(header, labelField, keywordsField, answerField, actions);
+      dom.faqList.appendChild(card);
+    });
+
+    if (dom.faqAdd) {
+      dom.faqAdd.disabled = faqDraft.length >= FAQ_MAX_ITEMS;
+    }
+  }
+
+  function parseFaqKeywords(value) {
+    return String(value || "")
+      .split(",")
+      .map((keyword) => keyword.trim())
+      .filter(Boolean);
+  }
+
+  function buildFaqPayload() {
+    if (faqDraft.length > FAQ_MAX_ITEMS) {
+      return { ok: false, error: `La FAQ ne peut pas contenir plus de ${FAQ_MAX_ITEMS} questions.` };
+    }
+    const faq = [];
+    for (let index = 0; index < faqDraft.length; index += 1) {
+      const entry = faqDraft[index];
+      const position = index + 1;
+      const label = String(entry.label || "").trim();
+      if (!label) {
+        return { ok: false, error: `Question ${position} : le bouton / titre est requis.` };
+      }
+      if (label.length > FAQ_LABEL_MAX_LENGTH) {
+        return {
+          ok: false,
+          error: `Question ${position} : le bouton / titre dépasse ${FAQ_LABEL_MAX_LENGTH} caractères.`,
+        };
+      }
+      const motsCles = parseFaqKeywords(entry.motsClesText);
+      if (motsCles.length < 1 || motsCles.length > FAQ_KEYWORDS_MAX_ITEMS) {
+        return {
+          ok: false,
+          error: `Question ${position} : indiquez entre 1 et ${FAQ_KEYWORDS_MAX_ITEMS} mots-clés séparés par des virgules.`,
+        };
+      }
+      for (const keyword of motsCles) {
+        if (keyword.length > FAQ_KEYWORD_MAX_LENGTH) {
+          return {
+            ok: false,
+            error: `Question ${position} : un mot-clé dépasse ${FAQ_KEYWORD_MAX_LENGTH} caractères.`,
+          };
+        }
+      }
+      const reponse = String(entry.reponse || "").trim();
+      if (!reponse) {
+        return { ok: false, error: `Question ${position} : la réponse vocale est requise.` };
+      }
+      if (reponse.length > FAQ_ANSWER_MAX_LENGTH) {
+        return {
+          ok: false,
+          error: `Question ${position} : la réponse vocale dépasse ${FAQ_ANSWER_MAX_LENGTH} caractères.`,
+        };
+      }
+      const item = { label, motsCles, reponse };
+      if (entry.id) item.id = entry.id;
+      faq.push(item);
+    }
+    return { ok: true, faq };
+  }
+
   function updateCatalogEntry(updated) {
     const index = catalog.findIndex(
       (boutique) => normalizeId(boutique && boutique.id) === normalizeId(updated && updated.id),
@@ -388,6 +571,13 @@
       return;
     }
 
+    const faqResult = buildFaqPayload();
+    if (!faqResult.ok) {
+      setStatus(faqResult.error, "error");
+      return;
+    }
+    const faq = faqResult.faq;
+
     if (dom.save) dom.save.disabled = true;
     setStatus("Enregistrement en cours…", "info");
 
@@ -403,7 +593,7 @@
             "X-User-Id": myId,
             "X-Auth-Token": token,
           },
-          body: JSON.stringify({ voix, textes }),
+          body: JSON.stringify({ voix, textes, faq }),
         },
       );
 
@@ -415,7 +605,7 @@
         } else if (response.status === 403) {
           setStatus("Ce compte n'est pas autorisé à modifier cette boutique.", "error");
         } else if (response.status === 400) {
-          setStatus(data && data.error || "Vérifiez les 5 textes (300 caractères maximum).", "error");
+          setStatus(data && data.error || "Vérifiez les messages et la FAQ.", "error");
         } else {
           setStatus(`Enregistrement impossible (HTTP ${response.status}).`, "error");
         }
@@ -428,15 +618,17 @@
       }
 
       const savedTexts = data.textes && typeof data.textes === "object" ? data.textes : textes;
+      const savedFaq = Array.isArray(data.faq) ? data.faq : faq;
       fillForm(
         {
           ...currentBoutique,
           ...data,
+          faq: savedFaq,
           textes: { ...textes, ...savedTexts },
         },
         myId,
       );
-      updateCatalogEntry(data);
+      updateCatalogEntry({ ...data, faq: savedFaq });
       updateAllCounters();
 
       if (data.persisted === false) {
@@ -526,6 +718,8 @@
     dom.voice = byId("boutique-messages-voice");
     dom.status = byId("boutique-messages-status");
     dom.save = byId("boutique-messages-save");
+    dom.faqList = byId("boutique-faq-list");
+    dom.faqAdd = byId("boutique-faq-add");
     dom.textareas = {};
     dom.counters = {};
 
@@ -564,6 +758,18 @@
       if (!textarea) return;
       textarea.addEventListener("input", () => updateCounter(key));
     });
+
+    if (dom.faqAdd) {
+      dom.faqAdd.addEventListener("click", () => {
+        if (faqDraft.length >= FAQ_MAX_ITEMS) return;
+        faqDraft.push({ id: "", label: "", motsClesText: "", reponse: "" });
+        renderFaqEditor();
+        const firstInput = dom.faqList
+          ? dom.faqList.querySelector(".boutique-faq-item:last-child input")
+          : null;
+        if (firstInput) firstInput.focus();
+      });
+    }
 
     if (dom.save) {
       dom.save.addEventListener("click", saveMessages);
