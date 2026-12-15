@@ -3543,11 +3543,215 @@ if (!RESERVED_BOUTIQUES["BOUTIQUE-SOLEIL"]) {
   RESERVED_BOUTIQUES["BOUTIQUE-SOLEIL"] = FALLBACK_BOUTIQUE;
 }
 
-app.get("/api/boutiques", (req, res) => {
+// Personnalisation des messages vocaux des boutiques (Firestore + catalogue mémoire)
+const BOUTIQUES_COLLECTION = "boutiques";
+const BOUTIQUE_TEXT_KEYS = ["salutation", "horaires", "adresse", "repli"];
+const BOUTIQUE_ALLOWED_VOICES = ["fr-FR-DeniseNeural", "fr-FR-HenriNeural"];
+const BOUTIQUE_TEXT_MAX_LENGTH = 300;
+
+function cleanBoutiqueText(value) {
+  if (typeof value !== "string") return "";
+  return value
+    .replace(/<[^>]*>/g, " ")
+    .replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F\u200B-\u200D\uFEFF]/g, "")
+    .replace(/\u00A0/g, " ")
+    .replace(/\r\n?/g, "\n")
+    .replace(/[ \t\f\v]+/g, " ")
+    .replace(/ *\n */g, "\n")
+    .replace(/\n{3,}/g, "\n\n")
+    .trim();
+}
+
+function normalizeBoutiqueId(value) {
+  return String(value || "").trim().toUpperCase();
+}
+
+function withBoutiqueTimeout(promise, message, delay = 5000) {
+  return Promise.race([
+    promise,
+    new Promise((_, reject) => {
+      setTimeout(() => reject(new Error(message || "Délai dépassé")), delay);
+    }),
+  ]);
+}
+
+function applyBoutiqueOverride(boutique, data) {
+  if (!boutique || !data || typeof data !== "object") return boutique;
+
+  const nom = cleanBoutiqueText(data.nom);
+  if (nom) boutique.nom = nom.slice(0, 120);
+
+  if (BOUTIQUE_ALLOWED_VOICES.includes(data.voix)) {
+    boutique.voix = data.voix;
+  }
+
+  if (data.textes && typeof data.textes === "object") {
+    boutique.textes = { ...(boutique.textes || {}) };
+    for (const key of BOUTIQUE_TEXT_KEYS) {
+      const text = cleanBoutiqueText(data.textes[key]);
+      if (text) boutique.textes[key] = text.slice(0, BOUTIQUE_TEXT_MAX_LENGTH);
+    }
+  }
+
+  return boutique;
+}
+
+function extractBoutiqueAuthToken(req) {
+  const authHeader = String(req.headers.authorization || "");
+  const bearerToken = authHeader.startsWith("Bearer ") ? authHeader.slice(7).trim() : "";
+  return String(
+    bearerToken ||
+    req.headers["x-auth-token"] ||
+    req.query?.token ||
+    req.body?.authToken ||
+    ""
+  ).trim();
+}
+
+function findBoutiqueTokenOwner(token) {
+  if (!token) return null;
+  for (const userId of userAuthTokens.keys()) {
+    if (validateAuthToken(userId, token)) {
+      return userId;
+    }
+  }
+  return null;
+}
+
+function authorizeBoutiqueOwner(req, boutiqueId) {
+  const token = extractBoutiqueAuthToken(req);
+  if (!token) {
+    return { status: 401, error: "Authentification requise" };
+  }
+  const owner = findBoutiqueTokenOwner(token);
+  if (!owner) {
+    return { status: 401, error: "Token d'authentification invalide ou expiré" };
+  }
+  if (owner !== boutiqueId) {
+    return { status: 403, error: "Ce token n'appartient pas à cette boutique" };
+  }
+  return { ok: true, userId: owner };
+}
+
+let boutiqueCatalogReady = Promise.resolve();
+
+async function loadBoutiqueOverrides() {
+  try {
+    const snapshot = await withBoutiqueTimeout(
+      db.collection(BOUTIQUES_COLLECTION).get(),
+      "Délai Firestore dépassé pour le catalogue boutiques",
+    );
+
+    let merged = 0;
+    snapshot.forEach((doc) => {
+      const boutiqueId = normalizeBoutiqueId(doc.id);
+      const boutique = RESERVED_BOUTIQUES[boutiqueId];
+      if (!boutique) return;
+      applyBoutiqueOverride(boutique, doc.data() || {});
+      merged += 1;
+    });
+    console.log(`🏪 Catalogue boutiques Firestore chargé (${merged} fiche(s) fusionnée(s))`);
+  } catch (error) {
+    console.warn(
+      "⚠️ Firestore indisponible pour les boutiques, catalogue server/boutiques.json conservé :",
+      error?.message || error,
+    );
+  }
+}
+
+boutiqueCatalogReady = loadBoutiqueOverrides();
+
+const boutiqueTtsCache = new Map();
+
+app.get("/api/boutiques", async (req, res) => {
+  try {
+    await boutiqueCatalogReady;
+  } catch (_) {}
+  res.set("Cache-Control", "no-store");
   res.json(Object.values(RESERVED_BOUTIQUES));
 });
 
-const boutiqueTtsCache = new Map();
+app.put("/api/boutiques/:id/messages", async (req, res) => {
+  const boutiqueId = normalizeBoutiqueId(req.params?.id);
+  const boutique = RESERVED_BOUTIQUES[boutiqueId];
+  if (!boutique) {
+    return res.status(404).json({ error: "Boutique introuvable" });
+  }
+
+  const auth = authorizeBoutiqueOwner(req, boutiqueId);
+  if (!auth.ok) {
+    return res.status(auth.status).json({ error: auth.error });
+  }
+
+  const body = req.body && typeof req.body === "object" ? req.body : {};
+
+  let voice = BOUTIQUE_ALLOWED_VOICES.includes(boutique.voix)
+    ? boutique.voix
+    : BOUTIQUE_ALLOWED_VOICES[0];
+  if (body.voix !== undefined) {
+    const requestedVoice = String(body.voix || "").trim();
+    if (!BOUTIQUE_ALLOWED_VOICES.includes(requestedVoice)) {
+      return res.status(400).json({
+        error: `Voix invalide. Valeurs acceptées : ${BOUTIQUE_ALLOWED_VOICES.join(", ")}`,
+      });
+    }
+    voice = requestedVoice;
+  }
+
+  if (!body.textes || typeof body.textes !== "object" || Array.isArray(body.textes)) {
+    return res.status(400).json({ error: "Le champ textes est requis" });
+  }
+
+  const textes = {};
+  for (const key of BOUTIQUE_TEXT_KEYS) {
+    if (!(key in body.textes)) {
+      return res.status(400).json({ error: `Le texte "${key}" est manquant` });
+    }
+    const cleaned = cleanBoutiqueText(body.textes[key]);
+    if (!cleaned) {
+      return res.status(400).json({ error: `Le texte "${key}" ne peut pas être vide` });
+    }
+    if (cleaned.length > BOUTIQUE_TEXT_MAX_LENGTH) {
+      return res.status(400).json({
+        error: `Le texte "${key}" dépasse la limite de ${BOUTIQUE_TEXT_MAX_LENGTH} caractères (${cleaned.length} reçus)`,
+      });
+    }
+    textes[key] = cleaned;
+  }
+
+  let persisted = true;
+  try {
+    await withBoutiqueTimeout(
+      db.collection(BOUTIQUES_COLLECTION).doc(boutiqueId).set(
+        {
+          voix: voice,
+          textes,
+          updatedAt: FieldValue.serverTimestamp(),
+        },
+        { merge: true },
+      ),
+      "Délai Firestore dépassé pour la sauvegarde des messages",
+    );
+
+  } catch (error) {
+    persisted = false;
+    console.warn(
+      `⚠️ Sauvegarde Firestore impossible pour ${boutiqueId}, mise à jour en mémoire uniquement :`,
+      error?.message || error,
+    );
+  }
+
+  boutique.voix = voice;
+  boutique.textes = { ...(boutique.textes || {}), ...textes };
+
+  for (const key of Array.from(boutiqueTtsCache.keys())) {
+    if (key.startsWith(`${boutiqueId}:`)) {
+      boutiqueTtsCache.delete(key);
+    }
+  }
+
+  return res.status(200).json({ ...boutique, persisted });
+});
 
 async function generateBoutiqueTts(voice, text) {
   const tts = new MsEdgeTTS({
@@ -3607,6 +3811,47 @@ app.get("/api/boutique-tts", async (req, res) => {
     return res.status(503).json({ error: "Synthèse vocale temporairement indisponible" });
   }
 });
+
+app.post("/api/boutique-tts/preview", async (req, res) => {
+  const token = extractBoutiqueAuthToken(req);
+  const owner = findBoutiqueTokenOwner(token);
+  if (!owner) {
+    return res.status(401).json({ error: "Authentification invalide ou expirée" });
+  }
+
+  const voice = String(req.body?.voix || BOUTIQUE_ALLOWED_VOICES[0]).trim();
+  if (!BOUTIQUE_ALLOWED_VOICES.includes(voice)) {
+    return res.status(400).json({ error: "Voix invalide pour l'aperçu" });
+  }
+
+  const text = cleanBoutiqueText(req.body?.text);
+  if (!text) {
+    return res.status(400).json({ error: "Le texte de l'aperçu ne peut pas être vide" });
+  }
+  if (text.length > BOUTIQUE_TEXT_MAX_LENGTH) {
+    return res.status(400).json({
+      error: `Le texte de l'aperçu dépasse la limite de ${BOUTIQUE_TEXT_MAX_LENGTH} caractères`,
+    });
+  }
+
+  try {
+    const buffer = await Promise.race([
+      generateBoutiqueTts(voice, text),
+      new Promise((_, reject) => {
+        setTimeout(() => reject(new Error("Délai TTS dépassé")), 7000);
+      }),
+    ]);
+    res.set({
+      "Content-Type": "audio/mpeg",
+      "Cache-Control": "no-store",
+    });
+    return res.send(buffer);
+  } catch (error) {
+    console.error("Aperçu TTS boutique impossible:", error);
+    return res.status(503).json({ error: "Synthèse vocale temporairement indisponible" });
+  }
+});
+
 
 app.post("/api/boutique-token", async (req, res) => {
   try {

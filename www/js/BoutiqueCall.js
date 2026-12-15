@@ -28,6 +28,35 @@
   let screenHideTimer = null;
   let callCancelled = false;
   let noticePollInterval = null;
+  let nativeMode = false;
+  let nativeTexts = null;
+  let nativeInactivityTimer = null;
+  let nativeVoicesLogged = false;
+
+  const hasNativeTts = () =>
+    typeof window !== "undefined" &&
+    Boolean(window.TTS && typeof window.TTS.speak === "function");
+
+  const fallbackNativeBoutiques = {
+    "BOUTIQUE-SOLEIL": {
+      nom: "Boutique Soleil",
+      textes: {
+        salutation: "Bonjour, vous appelez la boutique Soleil.",
+        horaires: "Nous sommes ouverts du lundi au samedi, de 8 h à 18 h.",
+        adresse: "Nous sommes situés au marché central.",
+        repli: "Je peux uniquement vous renseigner sur les horaires d'ouverture et l'adresse de la boutique.",
+      },
+    },
+    "BOUTIQUE-LUNE": {
+      nom: "Boutique Lune",
+      textes: {
+        salutation: "Bonjour, vous appelez la boutique Lune.",
+        horaires: "Nous sommes ouverts du lundi au samedi, de 9 h à 19 h.",
+        adresse: "Nous sommes situés avenue de l'Indépendance.",
+        repli: "Je peux uniquement vous renseigner sur les horaires d'ouverture et l'adresse de la boutique.",
+      },
+    },
+  };
 
   async function updateNotice(state, keepalive) {
     const response = await fetch(`${apiBaseUrl}/api/boutique-notice`, {
@@ -49,16 +78,73 @@
 
   async function fetchBoutique(boutiqueId) {
     try {
-      const response = await fetch(`${apiBaseUrl}/api/boutiques`, { cache: "no-store" });
+      const response = await fetch(`${apiBaseUrl}/api/boutiques?_=${Date.now()}`, { cache: "no-store" });
       if (!response.ok) throw new Error(`Catalogue boutiques impossible (HTTP ${response.status})`);
       const catalog = await response.json();
       const boutiques = Array.isArray(catalog) ? catalog : Object.values(catalog);
       return boutiques.find((boutique) =>
         String(boutique?.id || "").trim().toUpperCase() === boutiqueId
-      ) || window.BOUTIQUES?.soleil || {};
+      ) || fallbackNativeBoutiques[boutiqueId] || fallbackNativeBoutiques["BOUTIQUE-SOLEIL"];
     } catch (error) {
       console.warn("Chargement de la fiche boutique impossible:", error);
-      return window.BOUTIQUES?.soleil || {};
+      return fallbackNativeBoutiques[boutiqueId] || fallbackNativeBoutiques["BOUTIQUE-SOLEIL"];
+    }
+  }
+
+  async function logFrenchTtsVoices() {
+      if (nativeVoicesLogged || typeof window.TTS.getVoices !== "function") return;
+      nativeVoicesLogged = true;
+      try {
+        const voices = await window.TTS.getVoices();
+        console.log("Voix françaises TTS:", (voices || []).filter((voice) =>
+          String(voice?.locale || voice?.language || voice?.id || "").toLowerCase().includes("fr")
+        ));
+      } catch (error) {
+        console.warn("Liste des voix TTS indisponible:", error);
+      }
+    }
+
+  async function speakLocalTts(text) {
+      if (!nativeMode || !text) return;
+      stopRecognition();
+      try {
+        await window.TTS.speak({
+          text,
+          locale: "fr-FR",
+          rate: 1.0,
+          cancel: true,
+        });
+      } catch (error) {
+        console.warn("Lecture TTS native impossible:", error);
+      } finally {
+        if (!noticeEnded && !callCancelled) {
+          startQuestionRecognition();
+        }
+      }
+    }
+
+  function stopLocalTts() {
+      if (!nativeMode || !window.TTS || typeof window.TTS.stop !== "function") return;
+      try {
+        window.TTS.stop();
+      } catch (_) {}
+    }
+
+  function startNativeInactivityTimer() {
+      stopNativeInactivityTimer();
+      nativeInactivityTimer = window.setTimeout(() => {
+        nativeInactivityTimer = null;
+        stopLocalTts();
+        stopRecognition();
+        stopCallTimer();
+        hideBoutiqueControls();
+      }, 60000);
+    }
+
+  function stopNativeInactivityTimer() {
+      if (nativeInactivityTimer !== null) {
+        window.clearTimeout(nativeInactivityTimer);
+        nativeInactivityTimer = null;
     }
   }
 
@@ -104,11 +190,24 @@
     noticeEnded = false;
     aminaAnswered = false;
     callCancelled = false;
+    nativeMode = hasNativeTts();
 
     try {
       const boutique = await fetchBoutique(normalizedBoutiqueId);
       showBoutiqueScreen(boutique);
       hangupButton.hidden = false;
+      const fallbackTexts = fallbackNativeBoutiques[normalizedBoutiqueId]?.textes || {};
+      nativeTexts = {
+        ...fallbackTexts,
+        ...(boutique.textes || {}),
+      };
+      if (nativeMode) {
+        logFrenchTtsVoices();
+        showBoutiqueInteractive();
+        await speakLocalTts(nativeTexts.salutation);
+        startNativeInactivityTimer();
+        return;
+      }
       if (!(window.SpeechRecognition || window.webkitSpeechRecognition)) {
         throw new Error("La reconnaissance vocale fr-FR est absente de ce navigateur.");
       }
@@ -227,7 +326,22 @@
 
   keypad.addEventListener("click", (event) => {
     const target = event.target.closest("button[data-response]");
-    if (!target || noticeEnded || aminaAnswered || !answerChannel) return;
+    if (!target || noticeEnded || aminaAnswered) return;
+    if (nativeMode) {
+      const type = target.dataset.response === "hours"
+        ? "horaires"
+        : target.dataset.response === "address"
+          ? "adresse"
+          : target.dataset.response === "salutation"
+            ? "salutation"
+            : "repli";
+      contact.textContent = target.dataset.label;
+      contact.hidden = false;
+      stopNativeInactivityTimer();
+      speakLocalTts(nativeTexts[type]).finally(startNativeInactivityTimer);
+      return;
+    }
+    if (!answerChannel) return;
     stopRecognition();
     updateSpeakButton();
     contact.textContent = target.dataset.label;
@@ -244,6 +358,13 @@
     noticeEnded = true;
     stopRecognition();
     updateSpeakButton();
+    if (nativeMode) {
+      stopLocalTts();
+      stopNativeInactivityTimer();
+      hideBoutiqueControls();
+      if (typeof window.hangUp === "function") window.hangUp(true);
+      return;
+    }
     if (answerChannel) {
       answerChannel.postMessage({ type: "hangup", callId });
       answerChannel.close();
@@ -274,6 +395,7 @@
     keypad.hidden = true;
     speakButton.hidden = true;
     contact.hidden = true;
+    stopNativeInactivityTimer();
     window.__boutiqueCallActive = false;
     button.disabled = false;
     hideBoutiqueScreen();
@@ -316,6 +438,13 @@
     if (noticeEnded) return;
     noticeEnded = true;
     callCancelled = true;
+    if (nativeMode) {
+      stopLocalTts();
+      stopNativeInactivityTimer();
+      stopRecognition();
+      hideBoutiqueControls();
+      return;
+    }
     stopRecognition();
     stopBoutiqueNoticePolling();
     if (answerChannel) {
@@ -531,7 +660,7 @@
       showNoTranscript();
       return;
     }
-    if (aminaAnswered || noticeEnded || !answerChannel) return;
+    if (aminaAnswered || noticeEnded) return;
     disableSpeakButton();
     contact.textContent = phrase;
     contact.hidden = false;
@@ -545,7 +674,17 @@
       : normalized.includes("adresse") || /\bou\b/.test(normalized)
         ? "address"
         : "fallback";
-    answerChannel.postMessage({ type: "question-result", response, callId });
+    if (nativeMode) {
+      const type = response === "hours"
+        ? "horaires"
+        : response === "address"
+          ? "adresse"
+          : "repli";
+      stopNativeInactivityTimer();
+      speakLocalTts(nativeTexts[type]).finally(startNativeInactivityTimer);
+    } else if (answerChannel) {
+      answerChannel.postMessage({ type: "question-result", response, callId });
+    }
     stopRecognition();
     updateSpeakButton();
   }

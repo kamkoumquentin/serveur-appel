@@ -14,7 +14,9 @@
     #boutique-interactive-zone[hidden],
     #boutique-keypad[hidden],
     #btn-boutique-speak[hidden],
-    #btn-boutique-hangup[hidden] {
+    #btn-boutique-hangup[hidden],
+    #btn-boutique-messages[hidden],
+    #boutique-messages-modal[hidden] {
       display: none;
     }
 
@@ -220,6 +222,233 @@
       outline-offset: 3px;
     }
 
+    .boutique-messages-entry {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      flex-wrap: wrap;
+    }
+
+    .boutique-messages-entry h2 {
+      margin: 2px 0 0;
+      font-size: 18px;
+    }
+
+    #btn-boutique-messages {
+      white-space: nowrap;
+    }
+
+    body.boutique-messages-open {
+      overflow: hidden;
+    }
+
+    #boutique-messages-modal {
+      position: fixed;
+      inset: 0;
+      z-index: 10050;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 16px;
+    }
+
+    .boutique-messages-backdrop {
+      position: absolute;
+      inset: 0;
+      background: rgba(2, 6, 23, .72);
+      backdrop-filter: blur(3px);
+    }
+
+    .boutique-messages-card {
+      position: relative;
+      display: flex;
+      width: min(100%, 620px);
+      max-height: calc(100vh - 32px);
+      flex-direction: column;
+      overflow-y: auto;
+      overscroll-behavior: contain;
+      border: 1px solid rgba(148, 163, 184, .28);
+      border-radius: 22px;
+      background: #0f172a;
+      color: #e2e8f0;
+      box-shadow: 0 24px 64px rgba(2, 6, 23, .55);
+    }
+
+    .boutique-messages-head {
+      display: flex;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 20px 22px 14px;
+      border-bottom: 1px solid rgba(148, 163, 184, .16);
+    }
+
+    .boutique-messages-head h2 {
+      margin: 2px 0 4px;
+      color: #ffffff;
+      font-size: 21px;
+      letter-spacing: -.02em;
+    }
+
+    .boutique-messages-shop {
+      margin: 0;
+      color: #94a3b8;
+      font-size: 13px;
+      overflow-wrap: anywhere;
+    }
+
+    .boutique-messages-shop strong {
+      color: #e2e8f0;
+    }
+
+    .boutique-messages-close {
+      display: grid;
+      width: 38px;
+      height: 38px;
+      flex: 0 0 auto;
+      place-items: center;
+      border: 0;
+      border-radius: 50%;
+      background: rgba(255, 255, 255, .08);
+      color: #e2e8f0;
+      cursor: pointer;
+      font-size: 24px;
+      line-height: 1;
+    }
+
+    .boutique-messages-body {
+      display: grid;
+      gap: 16px;
+      padding: 18px 22px;
+    }
+
+    .boutique-messages-voice {
+      display: grid;
+      gap: 6px;
+      color: #cbd5e1;
+      font-size: 13px;
+      font-weight: 650;
+    }
+
+    .boutique-messages-voice select,
+    .boutique-message-field textarea {
+      width: 100%;
+      box-sizing: border-box;
+      border: 1px solid rgba(148, 163, 184, .32);
+      border-radius: 12px;
+      background: #111c30;
+      color: #e2e8f0;
+      font: inherit;
+      font-size: 14px;
+    }
+
+    .boutique-messages-voice select {
+      min-height: 44px;
+      padding: 8px 12px;
+    }
+
+    .boutique-message-field {
+      display: grid;
+      gap: 7px;
+    }
+
+    .boutique-message-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      color: #cbd5e1;
+      font-size: 13px;
+      font-weight: 650;
+    }
+
+    .boutique-message-count {
+      color: #7f8ea3;
+      font-size: 12px;
+      font-weight: 500;
+      font-variant-numeric: tabular-nums;
+    }
+
+    .boutique-message-field textarea {
+      min-height: 82px;
+      padding: 10px 12px;
+      line-height: 1.45;
+      resize: vertical;
+    }
+
+    .boutique-preview-btn {
+      justify-self: end;
+      min-height: 38px;
+      padding: 6px 16px;
+      font-size: 13px;
+    }
+
+    .boutique-messages-status {
+      min-height: 20px;
+      margin: 0;
+      font-size: 13px;
+      line-height: 1.45;
+    }
+
+    .boutique-messages-status[data-tone="success"] {
+      color: #6ee7b7;
+    }
+
+    .boutique-messages-status[data-tone="error"] {
+      color: #fca5a5;
+    }
+
+    .boutique-messages-status[data-tone="warning"] {
+      color: #fcd34d;
+    }
+
+    .boutique-messages-status[data-tone="info"] {
+      color: #7dd3fc;
+    }
+
+    .boutique-messages-foot {
+      display: flex;
+      justify-content: flex-end;
+      gap: 10px;
+      padding: 14px 22px 20px;
+      border-top: 1px solid rgba(148, 163, 184, .16);
+    }
+
+    .boutique-messages-voice select:focus-visible,
+    .boutique-message-field textarea:focus-visible,
+    .boutique-messages-close:focus-visible,
+    #btn-boutique-messages:focus-visible {
+      outline: 3px solid #7ab7ff;
+      outline-offset: 2px;
+    }
+
+    @media (max-width: 560px) {
+      #boutique-messages-modal {
+        padding: 0;
+      }
+
+      .boutique-messages-card {
+        width: 100%;
+        max-height: 100vh;
+        border-radius: 0;
+      }
+
+      .boutique-messages-head,
+      .boutique-messages-body,
+      .boutique-messages-foot {
+        padding-left: 16px;
+        padding-right: 16px;
+      }
+
+      .boutique-messages-foot {
+        flex-direction: column-reverse;
+      }
+
+      .boutique-messages-foot .btn {
+        width: 100%;
+      }
+    }
+
     @media (max-height: 620px) {
       #boutique-call-screen {
         padding-top: env(safe-area-inset-top, 20px);
@@ -262,6 +491,10 @@
     <header class="home-header"><div><p class="eyebrow">Communication s&eacute;curis&eacute;e</p><h1>Terminal</h1></div><div id="status" class="status-pill" role="status"><span class="status-indicator"></span><span class="status-label">Hors ligne</span></div></header>
     <section class="card id-card" aria-label="Identifiant du terminal"><div><span class="label">Votre identifiant</span><div id="my-id-display" class="id-box">G&eacute;n&eacute;ration...</div></div><button id="btn-copy" class="btn btn-secondary" type="button" onclick="copyMyId()" aria-label="Copier mon identifiant"><i class="fa-regular fa-copy"></i> Copier l'ID</button></section>
     <section class="card" aria-label="Identification manuelle"><div><p class="eyebrow">Identification</p><label class="sr-only" for="manual-user-id">Identifiant &agrave; utiliser</label><input type="text" id="manual-user-id" placeholder="Saisir un identifiant" autocomplete="off"/><button id="btn-identify-user" class="btn btn-secondary" type="button">S'identifier</button></div></section>
+    <section class="card boutique-messages-entry" aria-label="Messages vocaux de la boutique">
+      <div><p class="eyebrow">Boutique connect&eacute;e</p><h2>Personnaliser l'accueil t&eacute;l&eacute;phonique</h2></div>
+      <button id="btn-boutique-messages" class="btn btn-secondary" type="button" hidden><i class="fa-solid fa-microphone-lines"></i> Mes messages vocaux</button>
+    </section>
     <section class="card call-card"><div><p class="eyebrow">Communication directe</p><h2>Appeler</h2></div><label class="sr-only" for="target-id-input">Identifiant &agrave; appeler</label><input type="text" id="target-id-input" placeholder="Saisir un identifiant" autocomplete="off"/><div class="actions"><button id="btn-call" class="btn btn-primary" type="button" onclick="makeCall()"><i class="fa-solid fa-phone"></i> Audio</button><button id="btn-video-call" class="btn btn-secondary" type="button" onclick="makeVideoCall()"><i class="fa-solid fa-video"></i> Vid&eacute;o</button></div></section>
     <section class="meeting-home-section"><div><p class="eyebrow">&Eacute;changez &agrave; plusieurs</p><h2>R&eacute;unions</h2></div><div class="meeting-home-grid"><button id="btn-meeting-instant" class="meeting-home-action" type="button" onclick="startInstantMeeting()"><i class="fa-solid fa-video"></i><span>Nouvelle r&eacute;union</span><small>D&eacute;marrer tout de suite</small></button><button id="btn-meeting-join" class="meeting-home-action" type="button" onclick="showMeetingJoinView()"><i class="fa-solid fa-keyboard"></i><span>Rejoindre avec un code</span><small>Entrer dans une r&eacute;union</small></button><button id="btn-meeting-create" class="meeting-home-action" type="button" onclick="showMeetingCreateView()"><i class="fa-solid fa-calendar-plus"></i><span>Planifier</span><small>Cr&eacute;er un rendez-vous</small></button></div></section>
     <section class="Meeting_config"><p><label>liste des reunion </label><br><label>reunion en cours</label><label>reunions fermee</label></p></section>
@@ -303,6 +536,60 @@
     </div>
   </div>
 
+  <div id="boutique-messages-modal" hidden aria-hidden="true" role="dialog" aria-modal="true" aria-labelledby="boutique-messages-title">
+    <div class="boutique-messages-backdrop" data-boutique-messages-close></div>
+    <div class="boutique-messages-card" role="document">
+      <header class="boutique-messages-head">
+        <div>
+          <p class="eyebrow">Messages vocaux</p>
+          <h2 id="boutique-messages-title">Mes messages vocaux</h2>
+          <p class="boutique-messages-shop"><strong id="boutique-messages-name">Boutique</strong> <span id="boutique-messages-id"></span></p>
+        </div>
+        <button type="button" class="boutique-messages-close" data-boutique-messages-close aria-label="Fermer">&times;</button>
+      </header>
+
+      <div class="boutique-messages-body">
+        <label class="boutique-messages-voice" for="boutique-messages-voice">Voix de la boutique
+          <select id="boutique-messages-voice">
+            <option value="fr-FR-DeniseNeural">Denise — voix féminine</option>
+            <option value="fr-FR-HenriNeural">Henri — voix masculine</option>
+          </select>
+        </label>
+
+        <div class="boutique-message-field">
+          <div class="boutique-message-head"><label for="boutique-text-salutation">Accueil</label><span id="boutique-count-salutation" class="boutique-message-count">0 / 300</span></div>
+          <textarea id="boutique-text-salutation" maxlength="300" rows="4" placeholder="Message d'accueil lu au début de l'appel"></textarea>
+          <button type="button" class="btn btn-secondary boutique-preview-btn" data-boutique-preview="salutation">Écouter</button>
+        </div>
+
+        <div class="boutique-message-field">
+          <div class="boutique-message-head"><label for="boutique-text-horaires">Horaires</label><span id="boutique-count-horaires" class="boutique-message-count">0 / 300</span></div>
+          <textarea id="boutique-text-horaires" maxlength="300" rows="4" placeholder="Message lu pour les horaires d'ouverture"></textarea>
+          <button type="button" class="btn btn-secondary boutique-preview-btn" data-boutique-preview="horaires">Écouter</button>
+        </div>
+
+        <div class="boutique-message-field">
+          <div class="boutique-message-head"><label for="boutique-text-adresse">Adresse</label><span id="boutique-count-adresse" class="boutique-message-count">0 / 300</span></div>
+          <textarea id="boutique-text-adresse" maxlength="300" rows="4" placeholder="Message lu pour l'adresse de la boutique"></textarea>
+          <button type="button" class="btn btn-secondary boutique-preview-btn" data-boutique-preview="adresse">Écouter</button>
+        </div>
+
+        <div class="boutique-message-field">
+          <div class="boutique-message-head"><label for="boutique-text-repli">Repli</label><span id="boutique-count-repli" class="boutique-message-count">0 / 300</span></div>
+          <textarea id="boutique-text-repli" maxlength="300" rows="4" placeholder="Message lu lorsque la question n'est pas reconnue"></textarea>
+          <button type="button" class="btn btn-secondary boutique-preview-btn" data-boutique-preview="repli">Écouter</button>
+        </div>
+
+        <p id="boutique-messages-status" class="boutique-messages-status" role="status" aria-live="polite"></p>
+      </div>
+
+      <footer class="boutique-messages-foot">
+        <button type="button" id="boutique-messages-save" class="btn btn-primary">Enregistrer</button>
+        <button type="button" class="btn btn-secondary" data-boutique-messages-close>Fermer</button>
+      </footer>
+    </div>
+  </div>
+
   <script>
     if (window.location.protocol === "file:" ||
         (window.location.hostname === "localhost" && !window.location.port)) {
@@ -316,6 +603,7 @@
   <script src="js/CallManager.js"></script>
   <script src="js/boutiques.js"></script>
   <script src="js/BoutiqueCall.js"></script>
+  <script src="js/BoutiqueSettings.js"></script>
   <!-- Extensions pour les réunions planifiées -->
   <script src="js/Meetings.js"></script>
   <script>
