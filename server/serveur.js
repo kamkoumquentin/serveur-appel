@@ -3572,8 +3572,126 @@ const BOUTIQUE_MISSED_CALL_REASONS = [
   "boutique_refused",
   "boutique_offline",
 ];
+const BOUTIQUE_NAME_MIN_LENGTH = 2;
+const BOUTIQUE_NAME_MAX_LENGTH = 60;
+const BOUTIQUE_FIELD_MAX_LENGTH = 250;
+const BOUTIQUE_SLUG_MAX_LENGTH = 28;
+const DEFAULT_BOUTIQUE_AUDIOS = {
+  salutation: "audio/boutique-salutation.wav",
+  horaires: "audio/boutique-horaires.wav",
+  adresse: "audio/boutique-adresse.wav",
+  repli: "audio/boutique-repli.wav",
+};
 const DEFAULT_BOUTIQUE_UNAVAILABLE_TEXT =
   "Votre correspondant est totalement indisponible pour le moment. Il vous rappellera dès que possible. Au revoir.";
+
+function buildDefaultBoutiqueTexts(nom, overrides = {}) {
+  const safeNom = cleanBoutiqueFaqLine(nom).slice(0, BOUTIQUE_NAME_MAX_LENGTH) || "notre boutique";
+  const customHoraires = cleanBoutiqueText(overrides.horaires).slice(0, BOUTIQUE_TEXT_MAX_LENGTH);
+  const customAdresse = cleanBoutiqueText(overrides.adresse).slice(0, BOUTIQUE_TEXT_MAX_LENGTH);
+  return {
+    salutation: `Bienvenue chez ${safeNom}. Un conseiller va vous répondre dans un instant. Vous pouvez me demander nos horaires ou notre adresse.`.slice(0, BOUTIQUE_TEXT_MAX_LENGTH),
+    horaires: (customHoraires || `${safeNom} est ouvert du lundi au samedi de 8 heures à 19 heures.`).slice(0, BOUTIQUE_TEXT_MAX_LENGTH),
+    adresse: (customAdresse || `Contactez un conseiller de ${safeNom} pour connaître notre adresse exacte.`).slice(0, BOUTIQUE_TEXT_MAX_LENGTH),
+    repli: `Je transmets votre appel à un conseiller de ${safeNom}. En attendant, vous pouvez me demander nos horaires ou notre adresse.`.slice(0, BOUTIQUE_TEXT_MAX_LENGTH),
+    indisponible: `Votre correspondant chez ${safeNom} est totalement indisponible pour le moment. Il vous rappellera dès que possible. Au revoir.`.slice(0, BOUTIQUE_TEXT_MAX_LENGTH),
+  };
+}
+
+function buildBoutiqueSlug(nom) {
+  const normalized = cleanBoutiqueFaqLine(nom)
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toUpperCase()
+    .replace(/[^A-Z0-9]+/g, "-")
+    .replace(/-+/g, "-")
+    .replace(/^-+|-+$/g, "");
+  const withoutPrefix = normalized
+    .replace(/^BOUTIQUES?(?:-+|$)/, "")
+    .replace(/^-+|-+$/g, "");
+  const slug = (withoutPrefix || "COMMERCE")
+    .slice(0, BOUTIQUE_SLUG_MAX_LENGTH)
+    .replace(/-+$/, "");
+  return slug || "COMMERCE";
+}
+
+function normalizeDynamicBoutique(boutiqueId, data = {}) {
+  const id = normalizeBoutiqueId(boutiqueId || data.id);
+  const nom = cleanBoutiqueFaqLine(data.nom).slice(0, BOUTIQUE_NAME_MAX_LENGTH) || id;
+  const voix = BOUTIQUE_ALLOWED_VOICES.includes(data.voix)
+    ? data.voix
+    : BOUTIQUE_ALLOWED_VOICES[0];
+  const defaultTexts = buildDefaultBoutiqueTexts(nom);
+  const rawTexts = data.textes && typeof data.textes === "object" ? data.textes : {};
+  const textes = {};
+  for (const key of BOUTIQUE_ALL_TEXT_KEYS) {
+    const cleaned = cleanBoutiqueText(rawTexts[key]).slice(0, BOUTIQUE_TEXT_MAX_LENGTH);
+    textes[key] = cleaned || defaultTexts[key];
+  }
+  const agentHumain = cleanBoutiqueFaqLine(data.agentHumain).slice(0, BOUTIQUE_NAME_MAX_LENGTH) || "Conseiller";
+  const roleAgent = cleanBoutiqueFaqLine(data.roleAgent).slice(0, BOUTIQUE_NAME_MAX_LENGTH) || nom;
+  const audios = { ...DEFAULT_BOUTIQUE_AUDIOS };
+  if (data.audios && typeof data.audios === "object") {
+    for (const key of Object.keys(DEFAULT_BOUTIQUE_AUDIOS)) {
+      if (typeof data.audios[key] === "string" && data.audios[key].trim()) {
+        audios[key] = data.audios[key].trim();
+      }
+    }
+  }
+  return {
+    id,
+    nom,
+    agentHumain,
+    roleAgent,
+    voix,
+    textes,
+    audios,
+    faq: normalizeStoredBoutiqueFaq(data.faq),
+  };
+}
+
+async function generateUniqueBoutiqueId(nom) {
+  const baseId = `BOUTIQUE-${buildBoutiqueSlug(nom)}`;
+  let suffix = 1;
+  while (suffix <= 1000) {
+    const candidateId = suffix === 1 ? baseId : `${baseId}-${suffix}`;
+    if (RESERVED_BOUTIQUES[candidateId]) {
+      suffix += 1;
+      continue;
+    }
+    try {
+      const existingDoc = await withBoutiqueTimeout(
+        db.collection(BOUTIQUES_COLLECTION).doc(candidateId).get(),
+        "Délai Firestore dépassé pour la vérification d'ID boutique",
+        3000,
+      );
+      if (existingDoc && existingDoc.exists) {
+        suffix += 1;
+        continue;
+      }
+    } catch (_) {
+      // Firestore indisponible : on s'appuie sur le catalogue mémoire.
+    }
+    return candidateId;
+  }
+  return `${baseId}-${crypto.randomBytes(2).toString("hex").toUpperCase()}`;
+}
+
+function broadcastBoutiquesUpdated(boutiqueId) {
+  const payload = JSON.stringify({
+    type: "boutiques-updated",
+    boutiqueId: normalizeBoutiqueId(boutiqueId),
+  });
+  wss.clients.forEach((client) => {
+    if (client && client.readyState === WebSocket.OPEN) {
+      try {
+        client.send(payload);
+      } catch (error) {
+        console.warn("⚠️ Envoi boutiques-updated impossible:", error?.message || error);
+      }
+    }
+  });
+}
 
 // Garantit le repli même pour un catalogue JSON plus ancien.
 for (const boutique of Object.values(RESERVED_BOUTIQUES)) {
@@ -3827,14 +3945,23 @@ async function loadBoutiqueOverrides() {
     );
 
     let merged = 0;
+    let added = 0;
     snapshot.forEach((doc) => {
-      const boutiqueId = normalizeBoutiqueId(doc.id);
-      const boutique = RESERVED_BOUTIQUES[boutiqueId];
-      if (!boutique) return;
-      applyBoutiqueOverride(boutique, doc.data() || {});
-      merged += 1;
+      const data = doc.data() || {};
+      const boutiqueId = normalizeBoutiqueId(doc.id || data.id);
+      if (!boutiqueId) return;
+      const existing = RESERVED_BOUTIQUES[boutiqueId];
+      if (existing) {
+        applyBoutiqueOverride(existing, data);
+        merged += 1;
+      } else {
+        RESERVED_BOUTIQUES[boutiqueId] = normalizeDynamicBoutique(boutiqueId, data);
+        added += 1;
+      }
     });
-    console.log(`🏪 Catalogue boutiques Firestore chargé (${merged} fiche(s) fusionnée(s))`);
+    console.log(
+      `🏪 Catalogue boutiques Firestore chargé (${merged} fusionnée(s), ${added} dynamique(s) ajoutée(s))`,
+    );
   } catch (error) {
     console.warn(
       "⚠️ Firestore indisponible pour les boutiques, catalogue server/boutiques.json conservé :",
@@ -3855,7 +3982,127 @@ app.get("/api/boutiques", async (req, res) => {
   res.json(Object.values(RESERVED_BOUTIQUES));
 });
 
+app.post("/api/boutiques", async (req, res) => {
+  try {
+    await boutiqueCatalogReady;
+  } catch (_) {}
+
+  const token = extractBoutiqueAuthToken(req);
+  if (!token) {
+    return res.status(401).json({ error: "Authentification requise" });
+  }
+  const headerUserId = String(req.headers["x-user-id"] || "").trim();
+  const callerId = headerUserId && validateAuthToken(headerUserId, token)
+    ? headerUserId
+    : findBoutiqueTokenOwner(token);
+  if (!callerId) {
+    return res.status(401).json({ error: "Token d'authentification invalide ou expiré" });
+  }
+
+  const body = req.body && typeof req.body === "object" && !Array.isArray(req.body)
+    ? req.body
+    : {};
+
+  const nom = cleanBoutiqueFaqLine(body.nom);
+  if (!nom || nom.length < BOUTIQUE_NAME_MIN_LENGTH || nom.length > BOUTIQUE_NAME_MAX_LENGTH) {
+    return res.status(400).json({
+      error: `Le nom de la boutique doit contenir entre ${BOUTIQUE_NAME_MIN_LENGTH} et ${BOUTIQUE_NAME_MAX_LENGTH} caractères`,
+    });
+  }
+
+  let horaires = "";
+  if (body.horaires !== undefined && body.horaires !== null) {
+    if (typeof body.horaires !== "string") {
+      return res.status(400).json({ error: "Le champ horaires est invalide" });
+    }
+    horaires = cleanBoutiqueText(body.horaires);
+    if (horaires.length > BOUTIQUE_FIELD_MAX_LENGTH) {
+      return res.status(400).json({
+        error: `Les horaires dépassent la limite de ${BOUTIQUE_FIELD_MAX_LENGTH} caractères`,
+      });
+    }
+  }
+
+  let adresse = "";
+  if (body.adresse !== undefined && body.adresse !== null) {
+    if (typeof body.adresse !== "string") {
+      return res.status(400).json({ error: "Le champ adresse est invalide" });
+    }
+    adresse = cleanBoutiqueText(body.adresse);
+    if (adresse.length > BOUTIQUE_FIELD_MAX_LENGTH) {
+      return res.status(400).json({
+        error: `L'adresse dépasse la limite de ${BOUTIQUE_FIELD_MAX_LENGTH} caractères`,
+      });
+    }
+  }
+
+  let voix = BOUTIQUE_ALLOWED_VOICES[0];
+  if (body.voix !== undefined && body.voix !== null && String(body.voix).trim() !== "") {
+    const requestedVoice = String(body.voix).trim();
+    if (!BOUTIQUE_ALLOWED_VOICES.includes(requestedVoice)) {
+      return res.status(400).json({
+        error: `Voix invalide. Valeurs acceptées : ${BOUTIQUE_ALLOWED_VOICES.join(", ")}`,
+      });
+    }
+    voix = requestedVoice;
+  }
+
+  try {
+    const boutiqueId = await generateUniqueBoutiqueId(nom);
+    const textes = buildDefaultBoutiqueTexts(nom, { horaires, adresse });
+    const boutique = normalizeDynamicBoutique(boutiqueId, {
+      id: boutiqueId,
+      nom,
+      voix,
+      textes,
+      faq: [],
+    });
+
+    let persisted = true;
+    try {
+      const firestoreDoc = {
+        id: boutiqueId,
+        nom,
+        voix,
+        textes: {
+          salutation: textes.salutation,
+          horaires: textes.horaires,
+          adresse: textes.adresse,
+          repli: textes.repli,
+          indisponible: textes.indisponible,
+        },
+        faq: [],
+        createdBy: String(callerId),
+        createdAt: FieldValue.serverTimestamp(),
+        updatedAt: FieldValue.serverTimestamp(),
+      };
+      await withBoutiqueTimeout(
+        db.collection(BOUTIQUES_COLLECTION).doc(boutiqueId).set(firestoreDoc),
+        "Délai Firestore dépassé pour la création de la boutique",
+      );
+    } catch (error) {
+      persisted = false;
+      console.warn(
+        `⚠️ Création Firestore impossible pour ${boutiqueId}, ajout en mémoire uniquement :`,
+        error?.message || error,
+      );
+    }
+
+    RESERVED_BOUTIQUES[boutiqueId] = boutique;
+    broadcastBoutiquesUpdated(boutiqueId);
+
+    console.log(`🏪 Nouvelle boutique créée : ${boutiqueId} (${nom}) par ${callerId} [persisted=${persisted}]`);
+    return res.status(201).json({ boutique, persisted });
+  } catch (error) {
+    console.error("Erreur API POST /api/boutiques :", error);
+    return res.status(500).json({ error: "Impossible de créer la boutique pour le moment" });
+  }
+});
+
 app.put("/api/boutiques/:id/messages", async (req, res) => {
+  try {
+    await boutiqueCatalogReady;
+  } catch (_) {}
   const boutiqueId = normalizeBoutiqueId(req.params?.id);
   const boutique = RESERVED_BOUTIQUES[boutiqueId];
   if (!boutique) {
@@ -3988,6 +4235,9 @@ async function generateBoutiqueTts(voice, text) {
 }
 
 app.get("/api/boutique-tts", async (req, res) => {
+  try {
+    await boutiqueCatalogReady;
+  } catch (_) {}
   const boutiqueId = getBoutiqueId(req.query?.boutiqueId);
   const type = String(req.query?.type || "");
   const isFaq = type === "faq";
@@ -4462,6 +4712,9 @@ async function markBoutiqueMissedCallCalledBack(boutiqueId, callId) {
 }
 
 app.post("/api/boutiques/:id/missed-calls", requireAuth, async (req, res) => {
+  try {
+    await boutiqueCatalogReady;
+  } catch (_) {}
   const boutiqueId = normalizeBoutiqueId(req.params?.id);
   if (!RESERVED_BOUTIQUES[boutiqueId]) {
     return res.status(404).json({ error: "Boutique introuvable" });
@@ -4510,6 +4763,9 @@ app.post("/api/boutiques/:id/missed-calls", requireAuth, async (req, res) => {
 });
 
 app.get("/api/boutiques/:id/missed-calls", async (req, res) => {
+  try {
+    await boutiqueCatalogReady;
+  } catch (_) {}
   const boutiqueId = normalizeBoutiqueId(req.params?.id);
   if (!RESERVED_BOUTIQUES[boutiqueId]) {
     return res.status(404).json({ error: "Boutique introuvable" });
@@ -4529,6 +4785,9 @@ app.get("/api/boutiques/:id/missed-calls", async (req, res) => {
 });
 
 app.patch("/api/boutiques/:id/missed-calls", async (req, res) => {
+  try {
+    await boutiqueCatalogReady;
+  } catch (_) {}
   const boutiqueId = normalizeBoutiqueId(req.params?.id);
   if (!RESERVED_BOUTIQUES[boutiqueId]) {
     return res.status(404).json({ error: "Boutique introuvable" });

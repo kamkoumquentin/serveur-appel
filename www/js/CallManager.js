@@ -1876,21 +1876,9 @@ button, [role="button"] { cursor: pointer; }
     this.pendingIdentityReason = null;
     this.boutiqueNames = new Map();
     this.reservedBoutiqueIds = new Set(["BOUTIQUE-SOLEIL"]);
-    fetch(`${CallManager.HTTP_SERVER_URL}/api/boutiques`, { cache: "no-store" })
-      .then((response) => response.ok ? response.json() : {})
-      .then((boutiques) => {
-        const catalog = Array.isArray(boutiques) ? boutiques : Object.values(boutiques);
-        catalog.forEach((boutique) => {
-          if (!boutique?.id) return;
-          const boutiqueId = String(boutique.id).trim().toUpperCase();
-          this.reservedBoutiqueIds.add(boutiqueId);
-          this.boutiqueNames.set(
-            boutiqueId,
-            String(boutique.nom || boutiqueId).trim() || boutiqueId,
-          );
-        });
-      })
-      .catch((error) => console.warn("Chargement des boutiques réservées impossible:", error));
+    this.refreshBoutiquesCatalog().catch((error) =>
+      console.warn("Chargement des boutiques réservées impossible:", error),
+    );
     this.targetUserId = null;
     // Référence de connexion cordova-plugin-advanced-websocket (remplace
     // l'ancien objet natif WebSocket de cordova-plugin-websocket). Le plugin
@@ -2482,6 +2470,29 @@ button, [role="button"] { cursor: pointer; }
     const normalized = String(value || "").trim().toUpperCase();
     if (!normalized) return false;
     return this.reservedBoutiqueIds.has(normalized) || normalized.startsWith("BOUTIQUE-");
+  };
+
+  refreshBoutiquesCatalog = async () => {
+    const response = await fetch(
+      `${CallManager.HTTP_SERVER_URL}/api/boutiques?_=${Date.now()}`,
+      { cache: "no-store", headers: { "Accept": "application/json" } },
+    );
+    if (!response.ok) {
+      throw new Error(`Catalogue boutiques indisponible (HTTP ${response.status})`);
+    }
+    const payload = await response.json();
+    const rawCatalog = Array.isArray(payload) ? payload : Object.values(payload || {});
+    const normalizedCatalog = [];
+    rawCatalog.forEach((boutique) => {
+      if (!boutique?.id) return;
+      const boutiqueId = String(boutique.id).trim().toUpperCase();
+      if (!boutiqueId) return;
+      const boutiqueNom = String(boutique.nom || boutiqueId).trim() || boutiqueId;
+      this.reservedBoutiqueIds.add(boutiqueId);
+      this.boutiqueNames.set(boutiqueId, boutiqueNom);
+      normalizedCatalog.push({ ...boutique, id: boutiqueId, nom: boutiqueNom });
+    });
+    return normalizedCatalog;
   };
 
   getActiveAuthToken = () => {
@@ -3290,6 +3301,29 @@ button, [role="button"] { cursor: pointer; }
             window.dispatchEvent(event);
           } catch (_) {}
         }
+        break;
+      }
+
+      case "boutiques-updated": {
+        const boutiqueId = data.boutiqueId
+          ? String(data.boutiqueId).trim().toUpperCase()
+          : null;
+        this.refreshBoutiquesCatalog()
+          .then((boutiques) => {
+            const detail = { boutiques, boutiqueId };
+            try {
+              window.dispatchEvent(new CustomEvent("boutiques:updated", { detail }));
+            } catch (_) {
+              try {
+                const event = document.createEvent("CustomEvent");
+                event.initCustomEvent("boutiques:updated", false, false, detail);
+                window.dispatchEvent(event);
+              } catch (_) {}
+            }
+          })
+          .catch((error) => {
+            console.warn("Actualisation du catalogue boutiques impossible:", error);
+          });
         break;
       }
 
@@ -9903,6 +9937,7 @@ window.showLocalStorageOnScreen = callManager.showLocalStorageOnScreen;
 window.toggleIncomingCamera = callManager.toggleIncomingCamera;
 window.toggleScreenShare = callManager.toggleScreenShare;
 window.toggleShareFit = callManager.toggleShareFit;
+window.refreshBoutiquesCatalog = callManager.refreshBoutiquesCatalog;
 
 // Helpers écran d'accueil (index.html)
 window.copyMyId = () => {

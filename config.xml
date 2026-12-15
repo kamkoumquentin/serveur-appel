@@ -59,6 +59,14 @@
 
     <!-- 2. CONFIGURATION SPÉCIFIQUE ANDROID -->
     <platform name="android">
+        <config-file target="AndroidManifest.xml" parent="/*">
+            <queries>
+                <intent>
+                    <action android:name="android.intent.action.TTS_SERVICE" />
+                </intent>
+            </queries>
+        </config-file>
+
         <!-- TEST ENTREPRISE (ws://165.211.23.186:7880 sans SSL) : retirer quand wss:// sera en place -->
         <preference name="scheme" value="http" />
 

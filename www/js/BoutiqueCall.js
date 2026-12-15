@@ -13,6 +13,12 @@
   const hangupButton = document.getElementById("btn-boutique-hangup");
   const keypad = document.getElementById("boutique-keypad");
   const speakButton = document.getElementById("btn-boutique-speak");
+  const voiceWave = document.getElementById("boutique-voice-wave");
+  const transcriptQuestion = document.getElementById("boutique-transcript-question");
+  const transcriptAnswer = document.getElementById("boutique-transcript-answer");
+  const questionInput = document.getElementById("boutique-question-input");
+  const sendQuestionButton = document.getElementById("btn-boutique-send");
+  const screenAvatar = callScreen ? callScreen.querySelector(".boutique-avatar") : null;
   const apiBaseUrl = "https://serveur-appel.onrender.com";
   let livekit = null;
   let agentWindow = null;
@@ -47,6 +53,38 @@
   const UNAVAILABLE_READ_TIMEOUT_MS = 12000;
   const UNAVAILABLE_TEXT_DEFAULT =
     "Votre correspondant est totalement indisponible pour le moment. Il vous rappellera dès que possible. Au revoir.";
+  const VOICE_WAVE_STATES = [
+    "state-speaking",
+    "state-listening",
+    "state-ringing",
+    "state-closing",
+  ];
+
+  function setVoiceWaveState(state) {
+    if (!voiceWave) return;
+    voiceWave.classList.remove(...VOICE_WAVE_STATES);
+    if (VOICE_WAVE_STATES.includes(state)) {
+      voiceWave.classList.add(state);
+    }
+  }
+
+  function setTranscript(questionText, answerText) {
+    if (transcriptQuestion && questionText !== undefined) {
+      const cleanQuestion = String(questionText || "").trim();
+      transcriptQuestion.textContent = cleanQuestion;
+      transcriptQuestion.hidden = !cleanQuestion;
+    }
+    if (transcriptAnswer && answerText !== undefined) {
+      transcriptAnswer.textContent = String(answerText || "").trim();
+    }
+  }
+
+  function setMicListeningState(listening) {
+    if (!speakButton) return;
+    const active = Boolean(listening);
+    speakButton.classList.toggle("is-listening", active);
+    speakButton.setAttribute("aria-pressed", active ? "true" : "false");
+  }
 
   const hasNativeTts = () =>
     typeof window !== "undefined" &&
@@ -195,6 +233,7 @@
   async function speakLocalTts(text) {
       if (!nativeMode || !text) return;
       stopRecognition();
+      setVoiceWaveState("state-speaking");
       try {
         await window.TTS.speak({
           text,
@@ -206,6 +245,7 @@
         console.warn("Lecture TTS native impossible:", error);
       } finally {
         if (!noticeEnded && !callCancelled && !isClosingUnavailable) {
+          setVoiceWaveState("state-listening");
           startQuestionRecognition();
         }
       }
@@ -270,6 +310,8 @@
       contact.textContent = displayLabel || faqItem.label || "Question";
       contact.hidden = false;
     }
+    setTranscript(displayLabel || faqItem.label || "Question", faqItem.reponse);
+    setVoiceWaveState("state-speaking");
     stopInactivityTimer();
     if (nativeMode) {
       stopRecognition();
@@ -346,6 +388,8 @@
       });
     }
     if (speakButton) speakButton.disabled = disabled;
+    if (questionInput) questionInput.disabled = disabled;
+    if (sendQuestionButton) sendQuestionButton.disabled = disabled;
   }
 
   function speakUnavailableNative(text) {
@@ -415,6 +459,9 @@
     if (hangupButton) hangupButton.disabled = true;
 
     const unavailableText = (nativeTexts && nativeTexts.indisponible) || UNAVAILABLE_TEXT_DEFAULT;
+    setVoiceWaveState("state-closing");
+    setMicListeningState(false);
+    setTranscript("", unavailableText);
     if (screenBadge) screenBadge.textContent = "Correspondant indisponible";
     contact.textContent = "Correspondant indisponible — fin de l'appel...";
     contact.hidden = false;
@@ -491,6 +538,7 @@
       return;
     }
     noticeEnded = true;
+    setVoiceWaveState("state-closing");
     stopRecognition();
     disableSpeakButton();
     if (answerChannel) {
@@ -560,7 +608,10 @@
       };
       if (nativeMode) {
         logFrenchTtsVoices();
+        startCallTimer();
         showBoutiqueInteractive();
+        setTranscript("", nativeTexts.salutation);
+        setVoiceWaveState("state-speaking");
         scheduleSalutationFallback();
         await speakLocalTts(nativeTexts.salutation);
         salutationCompleted = true;
@@ -568,6 +619,7 @@
         startInactivityTimer();
         return;
       }
+      setTranscript("", nativeTexts.salutation || "Connexion à la boutique...");
       if (!(window.SpeechRecognition || window.webkitSpeechRecognition)) {
         throw new Error("La reconnaissance vocale fr-FR est absente de ce navigateur.");
       }
@@ -584,8 +636,10 @@
           salutationCompleted = true;
           clearSalutationFallback();
           showSpeakButton();
+          setVoiceWaveState("state-listening");
           startInactivityTimer();
         } else if (event.data.type === "response-ended") {
+          setVoiceWaveState("state-listening");
           startInactivityTimer();
         } else if (event.data.type === "unavailable-ended") {
           if (unavailableAckResolver) {
@@ -622,6 +676,7 @@
         onTrackSubscribed: ({ track }) => {
           if (track.kind === "audio") {
             startCallTimer();
+            setVoiceWaveState("state-speaking");
             track.attach(remoteAudio);
             remoteAudio.muted = false;
             remoteAudio.volume = 1;
@@ -711,22 +766,27 @@
       respondWithFaq(faqItem, target.dataset.label || keypadText);
       return;
     }
+    if (!nativeMode && !answerChannel) return;
     recordAskedQuestion(keypadText);
+    const type = target.dataset.response === "hours"
+      ? "horaires"
+      : target.dataset.response === "address"
+        ? "adresse"
+        : target.dataset.response === "salutation"
+          ? "salutation"
+          : "repli";
+    setTranscript(
+      target.dataset.label || keypadText,
+      (nativeTexts && nativeTexts[type]) || "",
+    );
+    setVoiceWaveState("state-speaking");
     if (nativeMode) {
-      const type = target.dataset.response === "hours"
-        ? "horaires"
-        : target.dataset.response === "address"
-          ? "adresse"
-          : target.dataset.response === "salutation"
-            ? "salutation"
-            : "repli";
       contact.textContent = target.dataset.label;
       contact.hidden = false;
       stopInactivityTimer();
       speakLocalTts(nativeTexts[type]).finally(startInactivityTimer);
       return;
     }
-    if (!answerChannel) return;
     stopRecognition();
     updateSpeakButton();
     contact.textContent = target.dataset.label;
@@ -738,6 +798,27 @@
     });
     startInactivityTimer();
   });
+
+  function submitTypedQuestion() {
+    if (!questionInput || noticeEnded || aminaAnswered || isClosingUnavailable) return;
+    const text = String(questionInput.value || "").trim();
+    if (!text) return;
+    questionInput.value = "";
+    sendResponse(text);
+  }
+
+  if (sendQuestionButton) {
+    sendQuestionButton.addEventListener("click", submitTypedQuestion);
+  }
+
+  if (questionInput) {
+    questionInput.addEventListener("keydown", (event) => {
+      if (event.key === "Enter") {
+        event.preventDefault();
+        submitTypedQuestion();
+      }
+    });
+  }
 
   if (faqChips) {
     faqChips.addEventListener("click", (event) => {
@@ -757,6 +838,7 @@
     }
     callCancelled = true;
     noticeEnded = true;
+    setVoiceWaveState("state-closing");
     clearInactivityTimer();
     clearSalutationFallback();
     stopRecognition();
@@ -793,6 +875,9 @@
   function hideBoutiqueControls() {
     stopCallTimer();
     stopBoutiqueNoticePolling();
+    setVoiceWaveState("state-closing");
+    setMicListeningState(false);
+    if (questionInput) questionInput.value = "";
     interactiveZone.hidden = true;
     hangupButton.hidden = true;
     keypad.hidden = true;
@@ -879,9 +964,18 @@
       screenHideTimer = null;
     }
     screenName.textContent = boutique.nom || "Boutique Soleil";
+    if (screenAvatar) {
+      const rawName = String(boutique.nom || "B").trim();
+      const shortName = rawName.replace(/^boutique\s+/i, "").trim() || rawName;
+      screenAvatar.textContent = shortName.charAt(0).toUpperCase() || "B";
+    }
     screenBadge.textContent = "Assistante vocale";
     contact.textContent = "Connexion à la boutique...";
     contact.hidden = false;
+    setVoiceWaveState("state-ringing");
+    setMicListeningState(false);
+    setTranscript("", "Préparation de l'appel...");
+    if (questionInput) questionInput.value = "";
     interactiveZone.hidden = true;
     keypad.hidden = true;
     speakButton.hidden = true;
@@ -1026,6 +1120,7 @@
     activeRecognition.onend = () => {
       if (recognition !== activeRecognition) return;
       recognition = null;
+      setMicListeningState(false);
       if (!transcript && !noticeEnded && !aminaAnswered && !isClosingUnavailable) {
         showNoTranscript(errorCode);
       }
@@ -1034,8 +1129,11 @@
 
     try {
       activeRecognition.start();
+      setMicListeningState(true);
+      setVoiceWaveState("state-listening");
     } catch (error) {
       recognition = null;
+      setMicListeningState(false);
       console.error("Démarrage de la reconnaissance vocale impossible:", error);
       showNoTranscript(error.name || error.message);
       updateSpeakButton();
@@ -1087,12 +1185,14 @@
       : normalized.includes("adresse") || /\bou\b/.test(normalized)
         ? "address"
         : "fallback";
+    const type = response === "hours"
+      ? "horaires"
+      : response === "address"
+        ? "adresse"
+        : "repli";
+    setTranscript(phrase, (nativeTexts && nativeTexts[type]) || "");
+    setVoiceWaveState("state-speaking");
     if (nativeMode) {
-      const type = response === "hours"
-        ? "horaires"
-        : response === "address"
-          ? "adresse"
-          : "repli";
       stopInactivityTimer();
       speakLocalTts(nativeTexts[type]).finally(startInactivityTimer);
     } else if (answerChannel) {
@@ -1104,6 +1204,7 @@
   }
 
   function stopRecognition() {
+    setMicListeningState(false);
     if (!recognition) return;
     const activeRecognition = recognition;
     recognition = null;
